@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html class="light" lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+    <title>TestEngine — QA Dashboard</title>
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;500&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+    <style>
+        .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24; }
+        .terminal-scroll::-webkit-scrollbar { width: 4px; }
+        .terminal-scroll::-webkit-scrollbar-thumb { background: #45464d; border-radius: 2px; }
+        .step-active  { background: #dae2fd; border-color: #0058be; }
+        .step-done    { background: #d1fae5; border-color: #009668; }
+        .step-waiting { background: #f3f4f6; border-color: #c6c6cd; }
+        @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+        @keyframes fadeIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+    </style>
+    <script>
+        tailwind.config = {
+            darkMode: "class",
+            theme: { extend: {
+                colors: {
+                    "primary-fixed":"#dae2fd","error":"#ba1a1a","on-secondary":"#ffffff","on-error":"#ffffff",
+                    "surface-container-high":"#dce9ff","background":"#f8f9ff","surface-container":"#e5eeff",
+                    "on-tertiary-container":"#009668","on-background":"#0b1c30","secondary-fixed":"#d8e2ff",
+                    "primary-container":"#131b2e","on-secondary-fixed-variant":"#004395",
+                    "on-secondary-container":"#fefcff","on-primary-fixed":"#131b2e",
+                    "surface-container-highest":"#d3e4fe","surface-container-low":"#eff4ff",
+                    "surface-bright":"#f8f9ff","on-surface-variant":"#45464d","surface-variant":"#d3e4fe",
+                    "outline":"#76777d","outline-variant":"#c6c6cd","secondary":"#0058be",
+                    "on-primary-container":"#7c839b","surface":"#f8f9ff","secondary-container":"#2170e4",
+                    "on-surface":"#0b1c30","on-primary":"#ffffff","primary":"#000000",
+                    "on-tertiary-container":"#009668","surface-container-lowest":"#ffffff"
+                },
+                fontFamily: { "code-sm":["JetBrains Mono"],"label-md":["Inter"],"headline-md":["Inter"],"body-md":["Inter"] },
+                fontSize: {
+                    "code-sm":  ["13px",{"lineHeight":"18px"}],
+                    "label-md": ["12px",{"lineHeight":"16px","letterSpacing":"0.05em","fontWeight":"600"}],
+                    "headline-md":["20px",{"lineHeight":"28px","fontWeight":"600"}],
+                    "body-md":  ["14px",{"lineHeight":"20px"}]
+                },
+                spacing: { "md":"16px","lg":"24px","sm":"8px","xs":"4px","container-margin":"16px" },
+                borderRadius: { "xl":"0.75rem","lg":"0.5rem" }
+            }}
+        }
+    </script>
+</head>
+<body class="bg-background text-on-background font-body-md min-h-screen pb-24">
+
+<!-- ── Header ── -->
+<header class="fixed top-0 w-full bg-surface border-b border-outline-variant flex items-center justify-between px-container-margin h-14 z-50">
+    <div class="flex items-center gap-md">
+        <span class="material-symbols-outlined p-2 rounded-full hover:bg-surface-container cursor-pointer">menu</span>
+        <h1 class="font-headline-md font-bold">TestEngine</h1>
+    </div>
+    <!-- Server status pill — auto-updates every 5s -->
+    <div class="flex items-center gap-2 px-3 py-1 bg-surface-container rounded-full text-[11px] font-label-md text-outline">
+        <span class="w-2 h-2 rounded-full bg-outline" id="status-dot"></span>
+        <span id="status-label">Connecting…</span>
+    </div>
+</header>
+
+<main class="mt-20 px-container-margin max-w-4xl mx-auto space-y-lg">
+
+    <!-- ── Target URL ── -->
+    <section class="space-y-xs">
+        <div class="flex items-center justify-between">
+            <label class="font-label-md text-label-md text-on-surface-variant uppercase tracking-wider" for="target-url">Target Environment URL</label>
+            <button id="toggle-dual-url" class="text-secondary text-[11px] font-label-md flex items-center gap-1 hover:underline">
+                <span class="material-symbols-outlined text-[15px]">add_circle</span>Add backend API URL
+            </button>
+        </div>
+        <div id="url-inputs-container" class="space-y-sm">
+            <div class="flex gap-2 p-2 bg-surface-container-lowest border border-outline-variant rounded-xl focus-within:ring-2 focus-within:ring-secondary">
+                <span class="material-symbols-outlined text-outline self-center pl-2">link</span>
+                <input id="target-url" type="url" placeholder="http://your-app.example.com/admin"
+                       class="flex-grow bg-transparent border-none focus:ring-0 font-code-sm text-code-sm placeholder:text-outline-variant"/>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── Auth ── -->
+    <section class="bg-surface-container-lowest border border-outline-variant rounded-xl p-lg space-y-lg">
+        <div class="flex items-center gap-sm">
+            <div class="w-8 h-8 bg-primary-container rounded-lg flex items-center justify-center">
+                <span class="material-symbols-outlined text-on-primary-container" style="font-variation-settings:'FILL' 1;font-size:18px">lock</span>
+            </div>
+            <div>
+                <h3 class="font-headline-md">Authentication</h3>
+                <p class="text-[10px] text-outline">Used for login flow — stays on your local machine only</p>
+            </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-lg">
+            <div>
+                <label class="font-label-md text-label-md text-on-surface-variant uppercase tracking-wider block mb-xs" for="username">Username / Email</label>
+                <div class="relative">
+                    <span class="absolute left-3 top-1/2 -translate-y-1/2 material-symbols-outlined text-outline">person</span>
+                    <input id="username" type="text" placeholder="admin@example.com"
+                           class="w-full pl-10 pr-4 py-3 bg-surface border border-outline-variant rounded-lg focus:ring-2 focus:ring-secondary/20 focus:border-secondary outline-none"/>
+                </div>
+            </div>
+            <div>
+                <label class="font-label-md text-label-md text-on-surface-variant uppercase tracking-wider block mb-xs" for="password">Password</label>
+                <div class="relative">
+                    <span class="absolute left-3 top-1/2 -translate-y-1/2 material-symbols-outlined text-outline">lock</span>
+                    <input id="password" type="password" placeholder="••••••••••••"
+                           class="w-full pl-10 pr-4 py-3 bg-surface border border-outline-variant rounded-lg focus:ring-2 focus:ring-secondary/20 focus:border-secondary outline-none"/>
+                </div>
+            </div>
+        </div>
+        <p class="text-[10px] text-outline flex items-center gap-1 pt-sm border-t border-outline-variant">
+            <span class="material-symbols-outlined text-[13px]">verified_user</span>
+            OTP (if required) will be prompted <strong>right here in this page</strong> — no need to switch to terminal.
+        </p>
+    </section>
+
+    <!-- ── XLSX Upload ── -->
+    <section class="bg-surface-container-lowest border border-outline-variant rounded-xl p-lg space-y-md">
+        <div class="flex items-center gap-sm">
+            <div class="w-8 h-8 bg-secondary-container rounded-lg flex items-center justify-center">
+                <span class="material-symbols-outlined text-on-secondary-container" style="font-variation-settings:'FILL' 1;font-size:18px">table_chart</span>
+            </div>
+            <div>
+                <h3 class="font-headline-md">Test Case File (XLSX)</h3>
+                <p class="text-[10px] text-outline">Required for "Run Suite from XLSX" — upload your admin_test_cases.xlsx</p>
+            </div>
+        </div>
+
+        <!-- Hidden real file input -->
+        <input id="suite-file-input" type="file" accept=".xlsx,.xls,.csv" class="hidden"/>
+
+        <!-- Dropzone -->
+        <div id="dropzone"
+             class="border-2 border-dashed border-outline-variant rounded-lg p-xl flex flex-col items-center justify-center text-center bg-background hover:bg-surface-container transition-colors cursor-pointer group">
+            <span class="material-symbols-outlined text-4xl text-outline-variant group-hover:text-secondary mb-sm">upload_file</span>
+            <p id="dropzone-label" class="font-body-md text-on-surface-variant">Drop .xlsx / .csv here, or click to browse</p>
+            <p class="text-[10px] text-outline mt-1">Max 50 MB</p>
+        </div>
+
+        <!-- Upload button (shown after file selected) -->
+        <button id="upload-btn" class="hidden w-full py-2 rounded-lg bg-secondary text-on-secondary font-label-md hover:bg-secondary/90 transition-colors">
+            ↑ Upload to Server
+        </button>
+
+        <!-- Upload status -->
+        <div id="upload-status" class="hidden text-[11px] font-label-md px-3 py-2 rounded-lg bg-surface-container"></div>
+    </section>
+
+    <!-- ── Pipeline Steps Indicator ── -->
+    <div id="pipeline-steps" class="hidden grid grid-cols-3 gap-sm" data-mode="">
+        <!-- Unified 3-phase steps (shown by default when unified mode) -->
+        <div id="step-1" class="step-waiting border rounded-lg p-sm text-center">
+            <p class="font-label-md text-[10px] text-outline uppercase">Phase 1</p>
+            <p class="font-body-md font-bold text-[12px]">UI Crawl</p>
+            <p class="text-[10px] text-outline">Login → Click → Document URLs</p>
+        </div>
+        <div id="step-2" class="step-waiting border rounded-lg p-sm text-center">
+            <p class="font-label-md text-[10px] text-outline uppercase">Phase 2</p>
+            <p class="font-body-md font-bold text-[12px]">API Testing</p>
+            <p class="text-[10px] text-outline">XLSX endpoints → Run → Deep Crawl</p>
+        </div>
+        <div id="step-3" class="step-waiting border rounded-lg p-sm text-center">
+            <p class="font-label-md text-[10px] text-outline uppercase">Phase 3</p>
+            <p class="font-body-md font-bold text-[12px]">AI Retry</p>
+            <p class="text-[10px] text-outline">Analyze failures → Fix → Rerun</p>
+        </div>
+        <!-- Legacy step 4 (only for XLSX suite mode) -->
+        <div id="step-4" class="hidden step-waiting border rounded-lg p-sm text-center">
+            <p class="font-label-md text-[10px] text-outline uppercase">Step 4</p>
+            <p class="font-body-md font-bold text-[12px]">Execution</p>
+            <p class="text-[10px] text-outline">Running test cases</p>
+        </div>
+    </div>
+
+    <!-- ── Run Button ── -->
+    <section>
+        <button id="run-unified-btn"
+                class="w-full relative overflow-hidden rounded-2xl py-5 transition-all hover:shadow-lg active:scale-[0.98] group"
+                style="background:linear-gradient(135deg,#0058be,#7c3aed,#009668)">
+            <div class="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity"></div>
+            <div class="relative z-10 flex items-center justify-center gap-md text-white">
+                <span class="material-symbols-outlined text-3xl" style="font-variation-settings:'FILL' 1">rocket_launch</span>
+                <div class="text-left">
+                    <div class="font-headline-md font-bold">Start Test</div>
+                    <div class="text-[11px] opacity-80">Phase 1: UI Crawl → Phase 2: API Test → Phase 3: AI Retry → Report</div>
+                </div>
+            </div>
+        </button>
+    </section>
+
+    <!-- ── Live Console (hidden until run starts) ── -->
+    <section id="console-panel" class="hidden">
+        <div class="bg-surface-container-lowest border border-outline-variant rounded-xl p-lg">
+            <div class="flex items-center justify-between mb-md">
+                <h3 class="font-headline-md">Live Agent Console</h3>
+                <div id="console-badge" class="px-3 py-1 bg-secondary-container/10 text-secondary rounded-full flex items-center gap-1">
+                    <span class="material-symbols-outlined text-[14px] animate-spin">sync</span>
+                    <span class="font-label-md text-[10px] uppercase">Running</span>
+                </div>
+            </div>
+            <div class="bg-primary-container rounded-xl p-4 max-h-96 overflow-y-auto terminal-scroll">
+                <pre id="console-text" class="font-code-sm text-code-sm text-slate-300 whitespace-pre-wrap">Waiting for agent…</pre>
+            </div>
+            <div id="report-link-container" class="hidden mt-md pt-md border-t border-outline-variant">
+                <a id="report-link" href="#" target="_blank"
+                   class="flex items-center gap-2 px-4 py-2 bg-on-tertiary-container/10 text-on-tertiary-container rounded-lg font-label-md hover:bg-on-tertiary-container/20 transition-colors w-fit">
+                    <span class="material-symbols-outlined text-[18px]">open_in_new</span>
+                    Open HTML Report
+                </a>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── Live Preview Panel (shows Playwright browser view) ── -->
+    <section id="preview-panel" class="hidden">
+        <div class="bg-surface-container-lowest border border-outline-variant rounded-xl p-lg">
+            <div class="flex items-center justify-between mb-md">
+                <h3 class="font-headline-md flex items-center gap-2">
+                    <span class="material-symbols-outlined text-secondary">monitor</span>
+                    Live Browser Preview
+                </h3>
+                <div id="preview-badge" class="px-3 py-1 bg-secondary-container/10 text-secondary rounded-full flex items-center gap-1">
+                    <span class="material-symbols-outlined text-[14px]">radio_button_checked</span>
+                    <span class="font-label-md text-[10px] uppercase">Live</span>
+                </div>
+            </div>
+            <div id="preview-info" class="mb-2">
+                <p id="preview-case" class="font-label-md text-outline text-[11px]">Waiting for test execution…</p>
+                <p id="preview-url" class="font-code-sm text-[10px] text-outline/60 truncate"></p>
+            </div>
+            <div class="border border-outline-variant rounded-lg overflow-hidden bg-black/5 relative" style="min-height:200px">
+                <img id="preview-frame" src="" alt="Live browser preview"
+                     class="w-full h-auto block" style="max-height:400px;object-fit:contain"
+                     onerror="this.style.display='none'"/>
+                <div id="preview-placeholder" class="absolute inset-0 flex items-center justify-center text-outline text-[12px]">
+                    <span class="material-symbols-outlined text-[32px] opacity-30 mr-2">desktop_windows</span>
+                    No live preview available — start a test run
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── Recent Report Panel ── -->
+    <section class="bg-surface-container-lowest border border-outline-variant rounded-xl p-lg">
+        <div class="flex items-center justify-between mb-md">
+            <h3 class="font-headline-md">Recent Report</h3>
+            <span class="material-symbols-outlined text-on-tertiary-container">check_circle</span>
+        </div>
+        <p id="report-name" class="font-body-md font-bold text-on-surface">No report yet — run a test to generate one.</p>
+        <p id="report-date" class="text-[10px] text-outline mt-1"></p>
+        <div class="flex gap-2 mt-md">
+            <a id="report-view-btn" href="#" target="_blank"
+               class="flex-1 flex items-center justify-center gap-1 border border-outline-variant py-2 rounded-lg font-label-md hover:bg-surface transition-colors text-[12px]">
+                <span class="material-symbols-outlined text-[15px]">visibility</span> View
+            </a>
+            <a href="history.html"
+               class="flex-1 flex items-center justify-center gap-1 border border-outline-variant py-2 rounded-lg font-label-md hover:bg-surface transition-colors text-[12px]">
+                <span class="material-symbols-outlined text-[15px]">history</span> All Reports
+            </a>
+        </div>
+    </section>
+
+    <!-- ── OTP Input Modal (shown when server requests OTP) ── -->
+    <div id="otp-modal" class="hidden fixed inset-0 z-[100] flex items-center justify-center bg-black/50 backdrop-blur-sm">
+        <div class="bg-surface-container-lowest border border-outline-variant rounded-2xl p-lg w-full max-w-sm shadow-2xl animate-[fadeIn_0.2s_ease-out]">
+            <div class="flex items-center gap-sm mb-lg">
+                <div class="w-10 h-10 bg-secondary-container rounded-full flex items-center justify-center">
+                    <span class="material-symbols-outlined text-on-secondary-container" style="font-variation-settings:'FILL' 1;font-size:22px">key</span>
+                </div>
+                <div>
+                    <h3 class="font-headline-md font-bold">OTP Required</h3>
+                    <p id="otp-modal-message" class="text-[11px] text-outline">Enter the verification code sent to your email</p>
+                </div>
+            </div>
+            <div class="flex justify-center gap-2 mb-lg" id="otp-boxes">
+                <input type="text" maxlength="1" class="w-12 h-14 text-center text-xl font-bold border-2 border-outline-variant rounded-xl focus:border-secondary focus:ring-2 focus:ring-secondary/20 outline-none bg-surface" data-otp-idx="0"/>
+                <input type="text" maxlength="1" class="w-12 h-14 text-center text-xl font-bold border-2 border-outline-variant rounded-xl focus:border-secondary focus:ring-2 focus:ring-secondary/20 outline-none bg-surface" data-otp-idx="1"/>
+                <input type="text" maxlength="1" class="w-12 h-14 text-center text-xl font-bold border-2 border-outline-variant rounded-xl focus:border-secondary focus:ring-2 focus:ring-secondary/20 outline-none bg-surface" data-otp-idx="2"/>
+                <input type="text" maxlength="1" class="w-12 h-14 text-center text-xl font-bold border-2 border-outline-variant rounded-xl focus:border-secondary focus:ring-2 focus:ring-secondary/20 outline-none bg-surface" data-otp-idx="3"/>
+                <input type="text" maxlength="1" class="w-12 h-14 text-center text-xl font-bold border-2 border-outline-variant rounded-xl focus:border-secondary focus:ring-2 focus:ring-secondary/20 outline-none bg-surface" data-otp-idx="4"/>
+                <input type="text" maxlength="1" class="w-12 h-14 text-center text-xl font-bold border-2 border-outline-variant rounded-xl focus:border-secondary focus:ring-2 focus:ring-secondary/20 outline-none bg-surface" data-otp-idx="5"/>
+            </div>
+            <button id="otp-submit-btn"
+                    class="w-full py-3 rounded-xl bg-secondary text-on-secondary font-label-md font-bold hover:bg-secondary/90 transition-colors flex items-center justify-center gap-2">
+                <span class="material-symbols-outlined text-[18px]">check_circle</span>
+                Verify OTP
+            </button>
+            <p class="text-[10px] text-outline text-center mt-3">
+                <span class="material-symbols-outlined text-[12px] align-middle">timer</span>
+                Code expires in 5 minutes — check your email or authenticator app
+            </p>
+        </div>
+    </div>
+
+    <!-- ── Stats ── -->
+    <section class="grid grid-cols-3 gap-md pb-lg">
+        <div class="bg-surface-container-low p-md rounded-xl border border-outline-variant/30 text-center">
+            <p class="font-label-md text-outline uppercase text-[10px]">Server Port</p>
+            <p class="font-headline-md text-secondary">8000</p>
+        </div>
+        <div class="bg-surface-container-low p-md rounded-xl border border-outline-variant/30 text-center">
+            <p class="font-label-md text-outline uppercase text-[10px]">Reports</p>
+            <p class="font-headline-md text-secondary" id="stat-reports">—</p>
+        </div>
+        <div class="bg-surface-container-low p-md rounded-xl border border-outline-variant/30 text-center">
+            <p class="font-label-md text-outline uppercase text-[10px]">Engine</p>
+            <p class="font-headline-md text-on-tertiary-container" style="font-size:14px">Playwright</p>
+        </div>
+    </section>
+
+</main>
+
+<!-- ── Bottom Nav ── -->
+<nav class="fixed bottom-0 left-0 w-full z-50 bg-surface border-t border-outline-variant flex justify-around items-center px-4 py-2">
+    <a href="index.html" class="flex flex-col items-center text-secondary bg-secondary-container/20 rounded-xl px-3 py-1">
+        <span class="material-symbols-outlined" style="font-variation-settings:'FILL' 1">play_circle</span>
+        <span class="font-label-md text-[10px]">Tests</span>
+    </a>
+    <a href="history.html" class="flex flex-col items-center text-on-surface-variant hover:text-secondary px-3 py-1">
+        <span class="material-symbols-outlined">history</span>
+        <span class="font-label-md text-[10px]">History</span>
+    </a>
+    <a href="#" class="flex flex-col items-center text-on-surface-variant hover:text-secondary px-3 py-1">
+        <span class="material-symbols-outlined">terminal</span>
+        <span class="font-label-md text-[10px]">Logs</span>
+    </a>
+    <a href="#" class="flex flex-col items-center text-on-surface-variant hover:text-secondary px-3 py-1">
+        <span class="material-symbols-outlined">settings</span>
+        <span class="font-label-md text-[10px]">Settings</span>
+    </a>
+</nav>
+
+<!-- Inline server status poller -->
+<script>
+(async function pingLoop() {
+    const dot = document.getElementById('status-dot');
+    const lbl = document.getElementById('status-label');
+    const cnt = document.getElementById('stat-reports');
+    try {
+        const r = await fetch('http://127.0.0.1:8000/health', { signal: AbortSignal.timeout(2500) });
+        if (r.ok) {
+            dot.className = 'w-2 h-2 rounded-full bg-on-tertiary-container';
+            lbl.textContent = 'Server Online';
+            // Update report count
+            try {
+                const reps = await fetch('http://127.0.0.1:8000/api/v1/reports').then(x => x.json());
+                if (cnt) cnt.textContent = reps.reports.filter(f => f.filename.endsWith('.html')).length;
+                // Show most recent report
+                if (reps.reports.length) {
+                    const latest = reps.reports[0];
+                    const n = document.getElementById('report-name');
+                    const d = document.getElementById('report-date');
+                    const v = document.getElementById('report-view-btn');
+                    if (n) n.textContent = latest.filename;
+                    if (d) d.textContent = new Date(latest.modified).toLocaleString();
+                    if (v) v.href = 'http://127.0.0.1:8000' + latest.url;
+                }
+            } catch {}
+            setTimeout(pingLoop, 8000);
+            return;
+        }
+    } catch {}
+    dot.className = 'w-2 h-2 rounded-full bg-error';
+    lbl.textContent = 'Server Offline — run: cd backend && npm start';
+    setTimeout(pingLoop, 5000);
+})();
+</script>
+
+<script src="main.js"></script>
+</body>
+</html>

@@ -1,0 +1,91 @@
+{
+  "projectName": "Public Site QA",
+  "modeProfile": "config",
+  "baseUrl": "https://example.com",
+  "allowedDomains": ["example.com"],
+  "auth": {
+    "enabled": false,
+    "loginUrl": "",
+    "username": "",
+    "password": "",
+    "usernameSelectors": [
+      "input[type='email']",
+      "input[name='email']",
+      "input[name='username']",
+      "input[placeholder*='mail']",
+      "input[placeholder*='Email']",
+      "input[placeholder*='username']",
+      "input[type='text']"
+    ],
+    "passwordSelectors": [
+      "input[type='password']"
+    ],
+    "submitSelectors": [
+      "button[type='submit']",
+      "input[type='submit']",
+      "button"
+    ],
+    "otp": {
+      "enabled": false,
+      "mode": "manual",
+      "inputSelectors": [],
+      "submitSelectors": [],
+      "secret": "",
+      "secretEnv": "",
+      "providerConfig": {}
+    },
+    "successUrlContains": "",
+    "successMessage": "",
+    "authenticatedSelectors": []
+  },
+  "scope": {
+    "maxPagesToExplore": 15,
+    "maxDepth": 2,
+    "includePaths": ["/"],
+    "excludePaths": [],
+    "seedUrls": []
+  },
+  "actions": {
+    "safeMode": true,
+    "allowReadOnlyActions": true,
+    "allowFormSubmission": true,
+    "allowUpload": false,
+    "allowDelete": false,
+    "allowPurchase": false,
+    "allowPosting": false,
+    "allowAccountChanges": false
+  },
+  "coverage": {
+    "testLinks": true,
+    "testButtons": true,
+    "testForms": true,
+    "testMenus": true,
+    "testModals": true,
+    "testTabs": true,
+    "testMediaControls": false
+  },
+  "execution": {
+    "browser": "chromium",
+    "headless": false,
+    "screenshot": true,
+    "captureConsoleErrors": true,
+    "captureNetworkFailures": true,
+    "timeoutMs": 30000,
+    "logLevel": "info"
+  },
+  "ai": {
+    "enabled": false,
+    "provider": "huggingface"
+  },
+  "expectations": {
+    "noCriticalConsoleErrors": true,
+    "noBlankPage": true,
+    "navigationShouldSucceed": true
+  },
+  "reporting": {
+    "format": "html",
+    "includeScreenshots": true,
+    "includeCoverage": true,
+    "includeSkippedActions": true
+  }
+}

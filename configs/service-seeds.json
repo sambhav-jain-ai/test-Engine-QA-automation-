@@ -1,0 +1,17 @@
+{
+  "_note": "Optional: pre-seed known API service prefixes so discovery can classify routes faster. Replace apiBaseUrl and add your own service entries.",
+  "apiBaseUrl": "http://your-api.example.com/api",
+  "services": [
+    {
+      "_comment": "Add your API service prefixes here. Examples shown below.",
+      "name": "auth",
+      "prefix": "/auth",
+      "fullPath": "/api/auth"
+    },
+    {
+      "name": "users",
+      "prefix": "/users",
+      "fullPath": "/api/users"
+    }
+  ]
+}

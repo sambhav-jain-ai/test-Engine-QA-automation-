@@ -1,0 +1,188 @@
+{
+  "projectName": "Imported Spreadsheet Suite QA",
+  "modeProfile": "config",
+  "baseUrl": "http://your-app.example.com/admin",
+  "allowedDomains": [
+    "your-app.example.com"
+  ],
+  "auth": {
+    "enabled": true,
+    "loginUrl": "http://your-app.example.com/login",
+    "username": "YOUR_USERNAME",
+    "password": "YOUR_PASSWORD",
+    "usernameSelectors": [
+      "input[type='email']",
+      "input[name='email']",
+      "input[name='username']",
+      "input[type='text']"
+    ],
+    "passwordSelectors": [
+      "input[type='password']"
+    ],
+    "submitSelectors": [
+      "button[type='submit']",
+      "input[type='submit']",
+      "button"
+    ],
+    "otp": {
+      "enabled": true,
+      "mode": "manual",
+      "inputSelectors": [
+        "input[maxlength='1']",
+        "input[inputmode='numeric']",
+        "input[type='tel']",
+        "input[autocomplete='one-time-code']",
+        "input[name='otp']",
+        "input[name='code']"
+      ],
+      "submitSelectors": [
+        "button[type='submit']",
+        "input[type='submit']",
+        "button"
+      ],
+      "secret": "",
+      "secretEnv": "",
+      "providerConfig": {}
+    },
+    "successUrlContains": "",
+    "successMessage": "",
+    "authenticatedSelectors": [
+      "nav",
+      "aside",
+      "[href='/dashboard']",
+      "[href='/admin']",
+      "text=Dashboard"
+    ]
+  },
+  "scope": {
+    "maxPagesToExplore": 5,
+    "maxDepth": 1,
+    "includePaths": [
+      "/"
+    ],
+    "excludePaths": [],
+    "seedUrls": []
+  },
+  "actions": {
+    "safeMode": true,
+    "allowReadOnlyActions": true,
+    "allowFormSubmission": true,
+    "allowUpload": true,
+    "allowDelete": false,
+    "allowPurchase": false,
+    "allowPosting": true,
+    "allowAccountChanges": true
+  },
+  "coverage": {
+    "testLinks": true,
+    "testButtons": true,
+    "testForms": true,
+    "testMenus": true,
+    "testModals": true,
+    "testTabs": true,
+    "testMediaControls": false
+  },
+  "execution": {
+    "browser": "chromium",
+    "headless": false,
+    "screenshot": true,
+    "captureConsoleErrors": true,
+    "captureNetworkFailures": true,
+    "timeoutMs": 45000,
+    "logLevel": "info"
+  },
+  "ai": {
+    "enabled": true,
+    "provider": "ollama",
+    "model": "qwen2.5:1.5b",
+    "baseUrl": "http://localhost:11434",
+    "timeout": 30000,
+    "fallbackProvider": "openrouter",
+    "fallbackModel": "nex-agi/nex-n2-pro:free",
+    "features": {
+      "testDataGeneration": true,
+      "assertionInference": true,
+      "negativeTestAwareness": true,
+      "dependencyResolution": true,
+      "fixtureDiscovery": true,
+      "selfHealing": true
+    },
+    "cache": true
+  },
+  "expectations": {
+    "noCriticalConsoleErrors": false,
+    "noBlankPage": true,
+    "navigationShouldSucceed": true
+  },
+  "reporting": {
+    "format": "html",
+    "includeScreenshots": true,
+    "includeCoverage": true,
+    "includeSkippedActions": true,
+    "navigateForScreenshots": true
+  },
+  "suites": {
+    "authMode": "play-ui-otp",
+    "useUiAuthForApi": true,
+    "ui": {
+      "baseUrl": "http://your-app.example.com",
+      "routeTemplates": {
+        "auth-login-otp": "/login",
+        "profile-read-or-update": "/profile",
+        "stateful-update": "/"
+      }
+    },
+    "credentials": {
+      "admin": {
+        "username": "YOUR_USERNAME",
+        "password": "YOUR_PASSWORD"
+      }
+    },
+    "api": {
+      "baseUrl": "http://your-api.example.com/api/",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "routeTemplates": {
+        "auth-login-otp": "/admin/auth/login",
+        "auth-verify-otp": "/admin/auth/verify-otp",
+        "auth-resend-otp": "/admin/auth/resend-otp",
+        "auth-refresh-token": "/admin/auth/refresh",
+        "auth-logout": "/admin/auth/logout",
+        "profile-read-or-update": "/admin/profile/me",
+        "list-with-filters": "/admin/list",
+        "detail-fetch": "/admin/detail/:id",
+        "create-resource": "/admin/resource",
+        "stateful-update": "/admin/resource/:id",
+        "upload-file": "/admin/upload",
+        "download-file": "/admin/export",
+        "validation-negative": "/admin/resource",
+        "security-input-validation": "/admin/search",
+        "idempotency-check": "/admin/approve/:id",
+        "generic-api": "/admin/health"
+      }
+    },
+    "fixtures": {
+      "defaultId": "1",
+      "bookingId": "1",
+      "riderId": "1",
+      "roleId": "1",
+      "logId": "1",
+      "notificationId": "1",
+      "refundId": "1",
+      "flagId": "1",
+      "requestId": "1",
+      "vehicleId": "1",
+      "userId": "1"
+    }
+  },
+  "upgrade": {
+    "openapi": { "enabled": true },
+    "bruno": { "enabled": true, "collectionName": "Test Suite API" },
+    "schemathesis": {
+      "enabled": true,
+      "maxExamples": 15,
+      "checks": "not_a_server_error,status_code_conformance"
+    }
+  }
+}

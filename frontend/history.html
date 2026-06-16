@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html class="light" lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+    <title>TestEngine — Report History</title>
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;500&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+    <style>
+        .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24; }
+        .card-hover:hover { background: #e5eeff; }
+    </style>
+    <script>
+        tailwind.config = {
+            darkMode:"class",
+            theme:{ extend:{
+                colors:{
+                    "background":"#f8f9ff","surface":"#f8f9ff","surface-container-lowest":"#ffffff",
+                    "surface-container":"#e5eeff","surface-container-low":"#eff4ff",
+                    "on-background":"#0b1c30","on-surface":"#0b1c30","on-surface-variant":"#45464d",
+                    "outline":"#76777d","outline-variant":"#c6c6cd","secondary":"#0058be",
+                    "on-secondary":"#ffffff","secondary-container":"#2170e4",
+                    "on-tertiary-container":"#009668","error":"#ba1a1a","primary":"#000000","on-primary":"#ffffff"
+                },
+                fontFamily:{"code-sm":["JetBrains Mono"],"label-md":["Inter"],"headline-md":["Inter"],"body-md":["Inter"]},
+                fontSize:{
+                    "code-sm":["13px",{"lineHeight":"18px"}],
+                    "label-md":["12px",{"lineHeight":"16px","letterSpacing":"0.05em","fontWeight":"600"}],
+                    "headline-md":["20px",{"lineHeight":"28px","fontWeight":"600"}],
+                    "body-md":["14px",{"lineHeight":"20px"}]
+                },
+                spacing:{"md":"16px","lg":"24px","sm":"8px","xs":"4px","container-margin":"16px"}
+            }}
+        }
+    </script>
+</head>
+<body class="bg-background text-on-background font-body-md min-h-screen pb-24">
+
+<!-- ── Header ── -->
+<header class="fixed top-0 w-full bg-surface border-b border-outline-variant flex items-center justify-between px-container-margin h-14 z-50">
+    <div class="flex items-center gap-md">
+        <a href="index.html" class="material-symbols-outlined p-2 rounded-full hover:bg-surface-container cursor-pointer">arrow_back</a>
+        <h1 class="font-headline-md font-bold">Report History</h1>
+    </div>
+    <div class="flex items-center gap-2 px-3 py-1 bg-surface-container rounded-full text-[11px] font-label-md text-outline">
+        <span class="w-2 h-2 rounded-full bg-outline" id="status-dot"></span>
+        <span id="status-label">Connecting…</span>
+    </div>
+</header>
+
+<main class="mt-20 px-container-margin max-w-4xl mx-auto space-y-lg">
+
+    <!-- Search + filter bar -->
+    <div class="flex gap-sm items-center">
+        <div class="flex-1 relative">
+            <span class="absolute left-3 top-1/2 -translate-y-1/2 material-symbols-outlined text-outline text-[18px]">search</span>
+            <input id="search-input" type="text" placeholder="Search reports by name…"
+                   class="w-full pl-9 pr-4 py-2 bg-surface-container-lowest border border-outline-variant rounded-lg focus:ring-2 focus:ring-secondary/20 focus:border-secondary outline-none font-body-md text-[13px]"/>
+        </div>
+        <select id="filter-type" class="py-2 px-3 bg-surface-container-lowest border border-outline-variant rounded-lg font-label-md text-[12px] outline-none focus:ring-2 focus:ring-secondary/20">
+            <option value="all">All Files</option>
+            <option value="html">HTML Only</option>
+            <option value="json">JSON Only</option>
+        </select>
+        <button id="refresh-btn" class="p-2 bg-surface-container-lowest border border-outline-variant rounded-lg hover:bg-surface-container transition-colors">
+            <span class="material-symbols-outlined text-outline text-[20px]">refresh</span>
+        </button>
+    </div>
+
+    <!-- Stats row -->
+    <div class="grid grid-cols-3 gap-sm">
+        <div class="bg-surface-container-lowest border border-outline-variant rounded-xl p-md text-center">
+            <p class="font-label-md text-outline uppercase text-[10px]">Total Reports</p>
+            <p class="font-headline-md text-secondary" id="stat-total">—</p>
+        </div>
+        <div class="bg-surface-container-lowest border border-outline-variant rounded-xl p-md text-center">
+            <p class="font-label-md text-outline uppercase text-[10px]">HTML Reports</p>
+            <p class="font-headline-md text-on-tertiary-container" id="stat-html">—</p>
+        </div>
+        <div class="bg-surface-container-lowest border border-outline-variant rounded-xl p-md text-center">
+            <p class="font-label-md text-outline uppercase text-[10px]">Latest Run</p>
+            <p class="font-headline-md text-on-surface text-[13px]" id="stat-latest">—</p>
+        </div>
+    </div>
+
+    <!-- Reports list -->
+    <div id="reports-container" class="space-y-sm">
+        <div class="text-center py-xl text-outline">
+            <span class="material-symbols-outlined text-4xl block mb-sm animate-spin">sync</span>
+            <p class="font-body-md">Loading reports…</p>
+        </div>
+    </div>
+
+</main>
+
+<!-- ── Bottom Nav ── -->
+<nav class="fixed bottom-0 left-0 w-full z-50 bg-surface border-t border-outline-variant flex justify-around items-center px-4 py-2">
+    <a href="index.html" class="flex flex-col items-center text-on-surface-variant hover:text-secondary px-3 py-1">
+        <span class="material-symbols-outlined">play_circle</span>
+        <span class="font-label-md text-[10px]">Tests</span>
+    </a>
+    <a href="history.html" class="flex flex-col items-center text-secondary bg-secondary-container/20 rounded-xl px-3 py-1">
+        <span class="material-symbols-outlined" style="font-variation-settings:'FILL' 1">history</span>
+        <span class="font-label-md text-[10px]">History</span>
+    </a>
+    <a href="#" class="flex flex-col items-center text-on-surface-variant px-3 py-1">
+        <span class="material-symbols-outlined">terminal</span>
+        <span class="font-label-md text-[10px]">Logs</span>
+    </a>
+    <a href="#" class="flex flex-col items-center text-on-surface-variant px-3 py-1">
+        <span class="material-symbols-outlined">settings</span>
+        <span class="font-label-md text-[10px]">Settings</span>
+    </a>
+</nav>
+
+<script>
+const API = 'http://127.0.0.1:8000';
+let allReports = [];
+
+// ── Server Status ──
+(async function ping() {
+    const dot = document.getElementById('status-dot');
+    const lbl = document.getElementById('status-label');
+    try {
+        const r = await fetch(API + '/health', { signal: AbortSignal.timeout(2500) });
+        if (r.ok) {
+            dot.className = 'w-2 h-2 rounded-full bg-on-tertiary-container';
+            lbl.textContent = 'Server Online';
+            setTimeout(ping, 10000);
+            return;
+        }
+    } catch {}
+    dot.className = 'w-2 h-2 rounded-full bg-error';
+    lbl.textContent = 'Server Offline';
+    setTimeout(ping, 5000);
+})();
+
+// ── Load Reports ──
+async function loadReports() {
+    const container = document.getElementById('reports-container');
+    try {
+        const res  = await fetch(API + '/api/v1/reports');
+        const data = await res.json();
+        allReports = data.reports || [];
+        renderReports(allReports);
+        updateStats(allReports);
+    } catch (err) {
+        container.innerHTML = `
+            <div class="text-center py-xl">
+                <span class="material-symbols-outlined text-4xl text-error block mb-sm">cloud_off</span>
+                <p class="font-body-md text-on-surface-variant">Could not load reports.<br>
+                Make sure the server is running: <code class="font-code-sm text-secondary">cd backend && npm start</code></p>
+            </div>`;
+    }
+}
+
+function updateStats(reports) {
+    const htmlReports = reports.filter(r => r.filename.endsWith('.html'));
+    document.getElementById('stat-total').textContent = reports.length;
+    document.getElementById('stat-html').textContent  = htmlReports.length;
+    if (reports.length > 0) {
+        const d = new Date(reports[0].modified);
+        document.getElementById('stat-latest').textContent = d.toLocaleDateString('en-IN', { day:'2-digit', month:'short' });
+    }
+}
+
+function renderReports(reports) {
+    const container = document.getElementById('reports-container');
+    if (!reports.length) {
+        container.innerHTML = `
+            <div class="text-center py-xl bg-surface-container-lowest border border-outline-variant rounded-xl">
+                <span class="material-symbols-outlined text-5xl text-outline-variant block mb-md">folder_open</span>
+                <p class="font-headline-md text-on-surface-variant">No reports yet</p>
+                <p class="font-body-md text-outline mt-sm">Run a test to generate your first report.</p>
+                <a href="index.html" class="inline-flex items-center gap-1 mt-lg px-4 py-2 bg-secondary text-on-secondary rounded-lg font-label-md hover:bg-secondary/90 transition-colors">
+                    <span class="material-symbols-outlined text-[16px]">play_arrow</span> Go Run a Test
+                </a>
+            </div>`;
+        return;
+    }
+
+    container.innerHTML = reports.map(r => {
+        const isHtml = r.filename.endsWith('.html');
+        const isJson = r.filename.endsWith('.json');
+        const size   = r.size > 1024 * 1024
+            ? (r.size / (1024 * 1024)).toFixed(1) + ' MB'
+            : (r.size / 1024).toFixed(1) + ' KB';
+        const date   = new Date(r.modified).toLocaleString('en-IN', { day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' });
+
+        const typeColor = isHtml ? 'bg-on-tertiary-container/10 text-on-tertiary-container'
+                        : isJson ? 'bg-secondary/10 text-secondary'
+                        : 'bg-surface-container text-outline';
+        const typeLabel = isHtml ? 'HTML' : isJson ? 'JSON' : 'FILE';
+
+        const icon = isHtml ? 'description' : isJson ? 'data_object' : 'insert_drive_file';
+
+        return `
+        <div class="card-hover bg-surface-container-lowest border border-outline-variant rounded-xl p-md flex items-center gap-md transition-colors cursor-pointer group"
+             onclick="window.open('${API}${r.url}', '_blank')">
+            <div class="w-10 h-10 rounded-lg bg-surface-container flex items-center justify-center flex-shrink-0 group-hover:bg-secondary/10 transition-colors">
+                <span class="material-symbols-outlined text-outline group-hover:text-secondary" style="font-variation-settings:'FILL' 1">${icon}</span>
+            </div>
+            <div class="flex-1 min-w-0">
+                <p class="font-body-md font-bold text-on-surface truncate">${r.filename}</p>
+                <p class="text-[11px] text-outline mt-0.5">${date} &nbsp;·&nbsp; ${size}</p>
+            </div>
+            <div class="flex items-center gap-sm flex-shrink-0">
+                <span class="px-2 py-0.5 rounded-full font-label-md text-[10px] ${typeColor}">${typeLabel}</span>
+                <span class="material-symbols-outlined text-outline text-[18px] group-hover:text-secondary transition-colors">open_in_new</span>
+            </div>
+        </div>`;
+    }).join('');
+}
+
+// ── Search & Filter ──
+document.getElementById('search-input').addEventListener('input', (e) => {
+    const q    = e.target.value.toLowerCase();
+    const type = document.getElementById('filter-type').value;
+    applyFilter(q, type);
+});
+document.getElementById('filter-type').addEventListener('change', (e) => {
+    const q = document.getElementById('search-input').value.toLowerCase();
+    applyFilter(q, e.target.value);
+});
+function applyFilter(q, type) {
+    let filtered = allReports;
+    if (q)         filtered = filtered.filter(r => r.filename.toLowerCase().includes(q));
+    if (type === 'html') filtered = filtered.filter(r => r.filename.endsWith('.html'));
+    if (type === 'json') filtered = filtered.filter(r => r.filename.endsWith('.json'));
+    renderReports(filtered);
+}
+
+// ── Refresh button ──
+document.getElementById('refresh-btn').addEventListener('click', loadReports);
+
+// ── Initial load ──
+loadReports();
+</script>
+</body>
+</html>

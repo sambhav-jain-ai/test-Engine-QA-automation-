@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Environment — contains API keys and credentials
+.env
+
+# Generated per-run configs (contain credentials injected from the UI)
+configs/tmp/
+
+# Private site configs (contain real credentials)
+configs/private/
+
+# Generated test artifacts — reports, screenshots, evidence
+reports/
+evidence/
+
+# Test suite uploads
+test_suites/
+
+# OS artifacts
+.DS_Store
+Thumbs.db

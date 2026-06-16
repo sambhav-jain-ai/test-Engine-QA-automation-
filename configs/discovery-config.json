@@ -1,0 +1,144 @@
+{
+  "projectName": "Discovery Mode QA",
+  "modeProfile": "config",
+  "baseUrl": "http://your-app.example.com",
+  "allowedDomains": [
+    "your-app.example.com"
+  ],
+  "auth": {
+    "enabled": true,
+    "loginUrl": "http://your-app.example.com/login",
+    "username": "YOUR_USERNAME",
+    "password": "YOUR_PASSWORD",
+    "usernameSelectors": [
+      "input[type='email']",
+      "input[name='email']",
+      "input[name='username']",
+      "input[type='text']"
+    ],
+    "passwordSelectors": [
+      "input[type='password']"
+    ],
+    "submitSelectors": [
+      "button[type='submit']",
+      "input[type='submit']",
+      "button"
+    ],
+    "otp": {
+      "enabled": true,
+      "mode": "manual",
+      "inputSelectors": [
+        "input[maxlength='1']",
+        "input[autocomplete='one-time-code']",
+        "input[name='otp']",
+        "input[name='code']",
+        "input[inputmode='numeric']"
+      ],
+      "submitSelectors": [
+        "button[type='submit']",
+        "input[type='submit']",
+        "button"
+      ],
+      "secret": "",
+      "secretEnv": "",
+      "providerConfig": {}
+    },
+    "successUrlContains": "/dashboard",
+    "successMessage": "",
+    "authenticatedSelectors": [
+      "nav",
+      "aside",
+      "[href='/dashboard']",
+      "text=Dashboard"
+    ]
+  },
+  "scope": {
+    "maxPagesToExplore": 15,
+    "maxDepth": 2,
+    "includePaths": [
+      "/",
+      "/dashboard"
+    ],
+    "excludePaths": [
+      "/delete",
+      "/billing",
+      "/publish"
+    ]
+  },
+  "actions": {
+    "safeMode": true,
+    "allowReadOnlyActions": true,
+    "allowFormSubmission": false,
+    "allowUpload": false,
+    "allowDelete": false,
+    "allowPurchase": false,
+    "allowPosting": false,
+    "allowAccountChanges": false
+  },
+  "coverage": {
+    "testLinks": true,
+    "testButtons": true,
+    "testForms": false,
+    "testMenus": true,
+    "testModals": true,
+    "testTabs": true,
+    "testMediaControls": false
+  },
+  "execution": {
+    "browser": "chromium",
+    "headless": false,
+    "screenshot": true,
+    "captureConsoleErrors": true,
+    "captureNetworkFailures": true,
+    "timeoutMs": 30000,
+    "logLevel": "info"
+  },
+  "expectations": {
+    "noCriticalConsoleErrors": false,
+    "noBlankPage": true,
+    "navigationShouldSucceed": true
+  },
+  "reporting": {
+    "format": "html",
+    "includeScreenshots": true,
+    "includeCoverage": true,
+    "includeSkippedActions": true
+  },
+  "suites": {
+    "api": {
+      "baseUrl": "http://your-api.example.com/api"
+    }
+  },
+  "discovery": {
+    "engine": "hybrid",
+    "startUrl": "http://your-app.example.com/dashboard",
+    "apiBaseUrl": "http://your-api.example.com/api",
+    "servicePrefixes": [
+      "/identity",
+      "/core",
+      "/booking",
+      "/payment",
+      "/catalog",
+      "/notification",
+      "/ops"
+    ],
+    "maxInteractionsPerPage": 6,
+    "crawl4ai": {
+      "enabled": true,
+      "baseUrl": "http://127.0.0.1:11235",
+      "apiKey": "",
+      "mode": "map",
+      "maxUrls": 20,
+      "timeoutMs": 120000
+    }
+  },
+  "upgrade": {
+    "openapi": { "enabled": true },
+    "bruno": { "enabled": true, "collectionName": "Discovered API" },
+    "schemathesis": {
+      "enabled": true,
+      "maxExamples": 15,
+      "checks": "not_a_server_error,status_code_conformance"
+    }
+  }
+}

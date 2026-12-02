@@ -12,7 +12,7 @@ function writeDiscoveryArtifacts({ runId, summary, pages, serviceCatalog, networ
   const reportsDir = path.resolve(process.cwd(), 'reports');
   fs.mkdirSync(reportsDir, { recursive: true });
   const jsonPath = path.join(reportsDir, `discovery-catalog-${runId}.json`);
-  const htmlPath = path.join(reportsDir, `discovery-report-${runId}.html`);
+  const htmlPath = path.join(reportsDir, `report-${runId}.html`);
 
   const catalogPayload = {
     runId,

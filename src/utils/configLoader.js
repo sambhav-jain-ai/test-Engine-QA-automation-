@@ -1,5 +1,6 @@
-const fs = require("fs-extra");
+const fs = require("fs");
 const path = require("path");
+const { warn } = require("./logger");
 
 function isNonEmptyString(v) {
   return typeof v === "string" && v.trim().length > 0;
@@ -11,10 +12,144 @@ function assert(condition, message) {
   }
 }
 
+const AI_DEFAULTS = {
+  enabled: false,
+  provider: "none",
+  model: "",
+  timeout: 30000,
+  confidenceThreshold: 0.6,
+  maxPromptChars: 4000,
+  cache: true,
+  cachePath: "configs/tmp/ai-cache.json",
+  circuitBreaker: {
+    failureThreshold: 3,
+    windowMs: 60000,
+  },
+  fallbackProvider: "none",
+  fallbackModel: "",
+  orchestration: {
+    enableGraph: true,
+    parallelNodes: true,
+    tracing: false,
+  },
+  features: {
+    testDataGeneration: true,
+    assertionInference: true,
+    negativeTestAwareness: true,
+    dependencyResolution: true,
+    fixtureDiscovery: true,
+    selfHealing: true,
+    methodInference: true,
+    pathResolution: true,
+    responseChainIntelligence: true,
+    errorRecovery: true,
+  },
+};
+
+const VALID_PROVIDERS = ["none", "openrouter", "gemini", "ollama", "huggingface", "zenmux", "nvidia"];
+
+/**
+ * Applies defaults for the AI config section, merging user-provided values
+ * over the defaults. Handles missing ai section entirely (backwards compat).
+ * @param {object} config - The full config object (mutated in place)
+ * @returns {object} The config with ai section populated
+ */
+function applyAiDefaults(config) {
+  if (!config.ai || typeof config.ai !== "object") {
+    config.ai = { ...AI_DEFAULTS };
+    return config;
+  }
+
+  const ai = config.ai;
+
+  // Apply top-level scalar defaults
+  for (const key of Object.keys(AI_DEFAULTS)) {
+    if (ai[key] === undefined) {
+      ai[key] = typeof AI_DEFAULTS[key] === "object" && AI_DEFAULTS[key] !== null
+        ? JSON.parse(JSON.stringify(AI_DEFAULTS[key]))
+        : AI_DEFAULTS[key];
+    }
+  }
+
+  // Apply nested object defaults (circuitBreaker, orchestration, features)
+  if (!ai.circuitBreaker || typeof ai.circuitBreaker !== "object") {
+    ai.circuitBreaker = { ...AI_DEFAULTS.circuitBreaker };
+  } else {
+    for (const key of Object.keys(AI_DEFAULTS.circuitBreaker)) {
+      if (ai.circuitBreaker[key] === undefined) {
+        ai.circuitBreaker[key] = AI_DEFAULTS.circuitBreaker[key];
+      }
+    }
+  }
+
+  if (!ai.orchestration || typeof ai.orchestration !== "object") {
+    ai.orchestration = { ...AI_DEFAULTS.orchestration };
+  } else {
+    for (const key of Object.keys(AI_DEFAULTS.orchestration)) {
+      if (ai.orchestration[key] === undefined) {
+        ai.orchestration[key] = AI_DEFAULTS.orchestration[key];
+      }
+    }
+  }
+
+  if (!ai.features || typeof ai.features !== "object") {
+    ai.features = { ...AI_DEFAULTS.features };
+  } else {
+    for (const key of Object.keys(AI_DEFAULTS.features)) {
+      if (ai.features[key] === undefined) {
+        ai.features[key] = AI_DEFAULTS.features[key];
+      }
+    }
+  }
+
+  return config;
+}
+
+/**
+ * Validates the AI config section. If validation fails, logs a warning
+ * and forces ai.enabled = false so the pipeline still works.
+ * @param {object} config - The full config object with ai section already defaulted
+ * @returns {boolean} true if AI config is valid
+ */
+function validateAiConfig(config) {
+  const ai = config.ai;
+  const warnings = [];
+
+  if (typeof ai.confidenceThreshold !== "number" || ai.confidenceThreshold < 0 || ai.confidenceThreshold > 1) {
+    warnings.push(`ai.confidenceThreshold must be a number between 0 and 1 (got: ${ai.confidenceThreshold})`);
+  }
+
+  if (typeof ai.timeout !== "number" || ai.timeout <= 0) {
+    warnings.push(`ai.timeout must be a positive number (got: ${ai.timeout})`);
+  }
+
+  if (typeof ai.maxPromptChars !== "number" || ai.maxPromptChars <= 0) {
+    warnings.push(`ai.maxPromptChars must be a positive number (got: ${ai.maxPromptChars})`);
+  }
+
+  if (!VALID_PROVIDERS.includes(ai.provider)) {
+    warnings.push(`ai.provider must be one of: ${VALID_PROVIDERS.join(", ")} (got: "${ai.provider}")`);
+  }
+
+  if (warnings.length > 0) {
+    for (const w of warnings) {
+      warn(`[configLoader] AI config warning: ${w}`);
+    }
+    warn("[configLoader] AI config validation failed — disabling AI (ai.enabled = false)");
+    ai.enabled = false;
+    return false;
+  }
+
+  return true;
+}
+
 function loadConfig(configPath) {
   const fullPath = path.resolve(configPath);
   const text = fs.readFileSync(fullPath, "utf8");
-  return JSON.parse(text);
+  const config = JSON.parse(text);
+  applyAiDefaults(config);
+  validateAiConfig(config);
+  return config;
 }
 
 function validateConfig(config) {
@@ -91,4 +226,4 @@ function validateConfig(config) {
   return true;
 }
 
-module.exports = { loadConfig, validateConfig };
+module.exports = { loadConfig, validateConfig, applyAiDefaults, validateAiConfig, AI_DEFAULTS, VALID_PROVIDERS };

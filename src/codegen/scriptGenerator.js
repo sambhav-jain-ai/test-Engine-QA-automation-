@@ -54,15 +54,15 @@ function inferAssertions(testCase, endpoint) {
 
   // ─── Specific positive patterns (highest confidence) ────────────────────────
 
-  if (/access token|tokens? are returned|success response|token.{0,10}(generated|issued|received)/.test(text) && !isNegativeTest) {
+  if (/access token|tokens? are returned|success response|token.{0,10}(generated|issued|received)|authentication object/.test(text) && !isNegativeTest) {
     assertions.push({ type: 'statusRange', min: 200, max: 299 });
-    assertions.push({ type: 'bodyFieldAny', fields: ['accessToken', 'access_token', 'token', 'data.accessToken'] });
+    assertions.push({ type: 'bodyContainsJwt' });
     return assertions;
   }
 
   if (/refresh token|new access token/.test(text) && !isNegativeTest) {
     assertions.push({ type: 'statusRange', min: 200, max: 299 });
-    assertions.push({ type: 'bodyFieldAny', fields: ['accessToken', 'access_token', 'token'] });
+    assertions.push({ type: 'bodyContainsJwt' });
     return assertions;
   }
 
@@ -146,11 +146,17 @@ function buildRequestBody(testCase, method, config, responseChain, endpoint) {
   const username = config?.auth?.username || config?.suites?.credentials?.admin?.username || config?.base?.auth?.username || '';
   const password = config?.auth?.password || config?.suites?.credentials?.admin?.password || config?.base?.auth?.password || '';
 
-  // If testData already has real content (not just placeholders), use it
+  // If testData already has real content (not just placeholders), use it as the POST body.
+  // This is the PRIMARY data source — XLSX Test Data column always wins.
   const hasRealData = Object.keys(parsed).length > 0 && 
     !Object.values(parsed).every(v => /^(none|n\/a|-|valid.*|auth.*|bearer.*|jwt.*|token.*|otp)$/i.test(String(v)));
 
   if (hasRealData) {
+    // Smart merge: add passwordRepeat for registration endpoints
+    const endpointPath = (endpoint?.rawPath || endpoint?.path || '').toLowerCase();
+    if (/register|signup|users/.test(endpointPath) && parsed.password && !parsed.passwordRepeat) {
+      parsed.passwordRepeat = parsed.password;
+    }
     return parsed;
   }
 
@@ -211,7 +217,8 @@ function buildRequestBody(testCase, method, config, responseChain, endpoint) {
   }
 
   // ── Endpoint-specific body patterns ─────────────────────────────────────────
-  // These match the endpoint path to generate appropriate request bodies
+  // Only generic patterns are kept here. The AI layer will generate context-aware
+  // bodies when confidence is low. App-specific schemas belong in the XLSX Test Data column.
 
   const fixtures = config?.suites?.fixtures || {};
 
@@ -219,111 +226,37 @@ function buildRequestBody(testCase, method, config, responseChain, endpoint) {
   if (/injection|sanitiz|xss|malicious|attack/.test(blob)) {
     return {
       search: '<script>alert("xss")</script>',
-      name: "'; DROP TABLE bookings; --",
+      name: "'; DROP TABLE users; --",
       filter: '{{constructor.constructor("return this")()}}'
     };
   }
 
-  // Idempotency/concurrency tests — send a state change action
+  // Idempotency/concurrency tests — send a generic state change action
   if (/idempotent|duplicate.*submit|concurrency/.test(blob)) {
-    if (/bookings/.test(endpointPath)) {
-      return { action: 'update', remark: 'Idempotency test' };
-    }
     return { status: 'processed' };
   }
 
-  // Booking patch — needs action + remark
-  // Use status-appropriate action based on what test describes
-  if (/bookings.*patch|patch.*bookings/.test(blob) || (/bookings/.test(endpointPath) && method === 'PATCH')) {
-    // Check if test describes a specific action
-    if (/cancel/.test(blob)) return { action: 'cancel', remark: 'QA test cancellation' };
-    if (/extend/.test(blob)) return { action: 'extend', remark: 'QA test extension' };
-    if (/hold/.test(blob)) return { action: 'hold', remark: 'QA test hold' };
-    if (isNegativeTest) return { status: 'INVALID_STATUS_FOR_TEST', remark: 'QA negative test' };
-    // Default: use 'update' action which is the most generic state-change action
-    return { action: 'update', remark: 'QA test update', notes: 'QA automated test' };
-  }
-
-  // Vehicle create — needs registration, model, hub, color
-  if (/vehicles/.test(endpointPath) && /create|add|post/.test(blob)) {
-    const digits = Date.now().toString().slice(-4);
-    return {
-      registrationNumber: `DL-S8-QA-${digits}`,
-      model: fixtures.vehicleModelId || 'test-model',
-      hubId: fixtures.hubId || '1',
-      color: 'Blue',
-      type: 'ELECTRIC',
-      status: 'AVAILABLE'
-    };
-  }
-
-  // Inspection template — try multiple field structures
-  // Different APIs use different schemas for this
-  if (/inspection.?template/.test(endpointPath)) {
-    return {
-      label: `QA-Template-${Date.now().toString().slice(-4)}`,
-      name: `QA-Template-${Date.now().toString().slice(-4)}`,
-      type: 'PICKUP',
-      category: 'PICKUP',
-      items: [{ key: 'brake', label: 'Brake Check', type: 'BOOLEAN' }],
-      checkpoints: [{ key: 'brake', label: 'Brake Check' }],
-      isActive: true,
-      status: 'ACTIVE'
-    };
-  }
-
-  // Additional charges — needs code, label, amount
-  if (/additional.?charge/.test(endpointPath)) {
-    if (isNegativeTest) {
-      // For duplicate test, send a known code
-      return { code: 'EXISTING_CODE', label: 'Duplicate', amount: 10, type: 'FIXED' };
-    }
-    return { code: `QA-${Date.now().toString().slice(-5)}`, label: 'QA Test Charge', amount: 50, type: 'FIXED' };
-  }
-
-  // GST rates — needs percentage
-  if (/gst.?rate/.test(endpointPath)) {
-    if (isNegativeTest) {
-      // Invalid percentage for validation test
-      return { percentage: 150, label: 'Invalid GST' };
-    }
-    return { percentage: 18, label: 'Standard GST' };
-  }
-
-  // Roles — needs name + permissions
-  if (/roles/.test(endpointPath) && method === 'PATCH') {
-    return { name: 'Updated Role', permissions: ['invalid-permission-id-12345'] };
-  }
-  if (/roles/.test(endpointPath) && method === 'POST') {
-    if (isNegativeTest) {
-      return {}; // Empty payload to trigger validation
-    }
-    return { name: `QA-Role-${Date.now().toString().slice(-4)}`, permissions: [] };
-  }
-
-  // Compliance flag resolve/escalate
-  if (/compliance.*resolve/.test(endpointPath)) {
-    return { note: 'Resolved by QA test', resolution: 'TEST' };
-  }
-  if (/compliance.*escalate/.test(endpointPath)) {
-    return { level: 'HIGH', note: 'Escalated by QA test' };
-  }
-
-  // Maintenance approve/reject
-  if (/maintenance.*approve/.test(endpointPath)) {
-    return { remarks: 'Approved by QA', notes: 'Approved by QA' };
-  }
-  if (/maintenance.*reject/.test(endpointPath)) {
-    return { reason: 'Rejected by QA test', remarks: 'Rejected by QA test' };
-  }
-
-  // Notifications / campaigns
-  if (/campaigns|notifications/.test(endpointPath) && method === 'POST') {
-    return { title: 'QA Campaign', body: 'Test notification', channel: 'push', targetType: 'ALL' };
-  }
-
   // Generic create/add — return minimal placeholder body
-  if (/create|add|register|invite/.test(blob)) {
+  // For user registration endpoints, auto-include passwordRepeat and security answer
+  if (/register|signup|sign.?up/.test(blob) || (/users/.test(endpointPath) && method === 'POST')) {
+    const body = {};
+    if (parsed.email || username) body.email = parsed.email || username;
+    if (parsed.password || password) {
+      body.password = parsed.password || password;
+      body.passwordRepeat = parsed.passwordRepeat || parsed.confirmPassword || body.password;
+    }
+    // Common registration fields
+    if (!body.email && !body.password) {
+      body.email = username || `test-${Date.now()}@test.local`;
+      body.password = password || 'TestPass123!';
+      body.passwordRepeat = body.password;
+    }
+    return body;
+  }
+
+  if (/create|add|invite/.test(blob)) {
+    // Generic fallback for POST/PATCH/PUT when no test data provided
+    // AI layer will generate context-aware bodies when confidence is low
     return { name: `test-${Date.now()}` };
   }
 
@@ -361,6 +294,21 @@ function assertionCode(assertions) {
       return cur !== undefined && cur !== null && cur !== '';
     });
     if (!found) failures.push('Expected one of [${a.fields.join(', ')}] in response body');
+  }`;
+      case 'bodyContainsJwt':
+        return `
+  {
+    // Recursively search for any JWT-shaped token in the response body
+    function findJwt(obj, depth) {
+      if (!obj || typeof obj !== 'object' || depth <= 0) return null;
+      for (const [k, v] of Object.entries(obj)) {
+        if (typeof v === 'string' && v.startsWith('eyJ') && v.length > 40 && (v.match(/\\./g) || []).length >= 2) return v;
+        if (typeof v === 'object' && v !== null && !Array.isArray(v)) { const f = findJwt(v, depth - 1); if (f) return f; }
+      }
+      return null;
+    }
+    const jwt = findJwt(body, 5);
+    if (!jwt) failures.push('Expected a JWT token (eyJ...) somewhere in response body');
   }`;
       case 'hasBody':
         return `
@@ -734,4 +682,302 @@ run().catch(err => {
 `;
 }
 
-module.exports = { generateScript, inferAssertions, buildRequestBody };
+// ─── AI-Augmented Helpers ─────────────────────────────────────────────────────
+
+/**
+ * Detect if a body is a "generic fallback" — empty {} or just { name: "test-..." }.
+ * @param {object|null} body
+ * @returns {boolean}
+ */
+function isGenericBody(body) {
+  if (!body || typeof body !== 'object') return true;
+  const keys = Object.keys(body);
+  if (keys.length === 0) return true;
+  if (keys.length === 1 && keys[0] === 'name' && /^test-/.test(String(body.name))) return true;
+  return false;
+}
+
+/**
+ * Detect if an endpoint is one of the "endpoint-specific" ones where
+ * algorithmic bodies are always preferred (login, OTP, refresh token).
+ * @param {string} endpointPath
+ * @param {string} blob - combined context text
+ * @returns {boolean}
+ */
+function isEndpointSpecific(endpointPath, blob) {
+  const ep = (endpointPath || '').toLowerCase();
+  const b = (blob || '').toLowerCase();
+  if (/login/.test(ep) && !/verify|resend/.test(ep)) return true;
+  if (/verify.?otp/.test(b)) return true;
+  if (/resend.?otp/.test(b)) return true;
+  if (/refresh.?token/.test(b)) return true;
+  if (/logout/.test(b)) return true;
+  return false;
+}
+
+/**
+ * Detect if assertions are "generic" — only a single statusRange 200-299.
+ * @param {Array} assertions
+ * @returns {boolean}
+ */
+function isGenericAssertions(assertions) {
+  if (!assertions || assertions.length === 0) return true;
+  if (assertions.length !== 1) return false;
+  const a = assertions[0];
+  return a.type === 'statusRange' && a.min === 200 && a.max === 299;
+}
+
+/**
+ * AI-augmented body generation. Runs algorithmic path first, then invokes AI
+ * if the result is generic AND the endpoint is not endpoint-specific.
+ *
+ * @param {object} testCase - The test case row
+ * @param {string} method - HTTP method
+ * @param {object} config - Full suite config
+ * @param {object} responseChain - Response chain state
+ * @param {object} endpoint - Parsed endpoint descriptor
+ * @param {object|null} aiLayer - Optional AI layer instance
+ * @param {string|null} classification - Optional AI classification result
+ * @returns {Promise<object|null>} Request body or null
+ */
+async function buildRequestBodyWithAi(testCase, method, config, responseChain, endpoint, aiLayer, classification) {
+  // Always run algorithmic path first
+  const algorithmicBody = buildRequestBody(testCase, method, config, responseChain, endpoint);
+
+  // If no aiLayer or feature flag disabled, return algorithmic result
+  if (!aiLayer || !aiLayer.featureFlags.testDataGeneration) {
+    return algorithmicBody;
+  }
+
+  // If algorithmic produced a non-generic body, prefer it (endpoint-specific bodies are high quality)
+  if (!isGenericBody(algorithmicBody)) {
+    return algorithmicBody;
+  }
+
+  // Check if this is an endpoint-specific case where algorithmic is always preferred
+  const endpointPath = (endpoint?.rawPath || endpoint?.path || '').toLowerCase();
+  const blob = [
+    testCase.title || testCase.Title || '',
+    testCase.module || testCase.Module || '',
+    testCase.steps || testCase.Steps || '',
+    endpointPath
+  ].join(' ').toLowerCase();
+
+  if (isEndpointSpecific(endpointPath, blob)) {
+    return algorithmicBody;
+  }
+
+  // Algorithmic body is generic — invoke AI
+  try {
+    const aiResult = await aiLayer.generateBody({
+      endpoint: endpoint?.rawPath || endpoint?.path || '',
+      title: testCase.title || testCase.Title || '',
+      method,
+      responseChain,
+      classification: classification || undefined,
+      testData: testCase.testData || testCase['Test Data'] || '',
+      steps: testCase.steps || testCase.Steps || '',
+      expectedResult: testCase.expectedResult || testCase['Expected Result'] || ''
+    });
+
+    // If AI returns a valid object, use it instead of the generic body
+    if (aiResult && typeof aiResult === 'object' && !Array.isArray(aiResult)) {
+      return aiResult;
+    }
+  } catch (err) {
+    // AI failed — fall through to algorithmic
+  }
+
+  // AI returned null or failed — keep algorithmic fallback
+  return algorithmicBody;
+}
+
+/**
+ * AI-augmented assertion inference. Runs algorithmic path first, then invokes AI
+ * if the result is generic AND the test is not a negative test.
+ *
+ * @param {object} testCase - The test case row
+ * @param {object} endpoint - Parsed endpoint descriptor
+ * @param {object|null} aiLayer - Optional AI layer instance
+ * @returns {Promise<Array>} Array of assertion objects
+ */
+async function inferAssertionsWithAi(testCase, endpoint, aiLayer) {
+  // Always run algorithmic path first
+  const algorithmicAssertions = inferAssertions(testCase, endpoint);
+
+  // If no aiLayer or feature flag disabled, return algorithmic result
+  if (!aiLayer || !aiLayer.featureFlags.assertionInference) {
+    return algorithmicAssertions;
+  }
+
+  // When algorithmic detects negative test (4xx expected), use algorithmic assertions
+  // without AI override — algorithmic is more reliable for negative tests
+  const isAlgorithmicNegative = algorithmicAssertions.some(a =>
+    (a.type === 'statusRange' && a.min >= 400) ||
+    (a.type === 'statusIn' && a.codes && a.codes.every(c => c >= 400)) ||
+    (a.type === 'statusNotIn')
+  );
+
+  if (isAlgorithmicNegative) {
+    return algorithmicAssertions;
+  }
+
+  // If assertions are not generic (i.e., have specific field checks), prefer algorithmic
+  if (!isGenericAssertions(algorithmicAssertions)) {
+    return algorithmicAssertions;
+  }
+
+  // Assertions are generic (only statusRange 200-299) — invoke AI
+  try {
+    const endpointPath = endpoint?.rawPath || endpoint?.path || '';
+    const httpMethod = endpoint?.method || 'GET';
+    const testCaseTitle = testCase.title || testCase.Title || '';
+    const expectedResultText = testCase.expectedResult || testCase['Expected Result'] || '';
+
+    const aiAssertions = await aiLayer.inferAssertions(endpointPath, httpMethod, testCaseTitle, expectedResultText);
+
+    // If AI returns valid assertions, use them
+    if (aiAssertions && Array.isArray(aiAssertions) && aiAssertions.length > 0) {
+      return aiAssertions;
+    }
+  } catch (err) {
+    // AI failed — fall through to algorithmic
+  }
+
+  // AI returned null/empty — keep algorithmic assertions
+  return algorithmicAssertions;
+}
+
+/**
+ * AI-driven test classification. Returns a classification and optionally modifies
+ * the script generation behavior based on it.
+ *
+ * @param {object} testCase - The test case row
+ * @param {object} endpoint - Parsed endpoint descriptor
+ * @param {object|null} aiLayer - Optional AI layer instance
+ * @returns {Promise<string|null>} Classification: 'positive', 'negative', 'rbac', 'security', 'idempotency', or null
+ */
+async function classifyTestWithAi(testCase, endpoint, aiLayer) {
+  if (!aiLayer || !aiLayer.featureFlags.negativeTestAwareness) return null;
+
+  try {
+    const classification = await aiLayer.classifyTest({
+      title: testCase.title || testCase.Title || '',
+      steps: testCase.steps || testCase.Steps || '',
+      expectedResult: testCase.expectedResult || testCase['Expected Result'] || '',
+      endpoint: endpoint?.rawPath || endpoint?.path || '',
+      module: testCase.module || testCase.Module || ''
+    });
+    return classification;
+  } catch (err) {
+    return null;
+  }
+}
+
+/**
+ * Apply classification-driven behavior to the generated script parameters.
+ * Modifies bearerToken and body based on the AI classification result.
+ *
+ * @param {string|null} classification - AI classification result
+ * @param {object} params - Mutable params object with { bearerToken, body, method }
+ * @param {object} testCase - The test case row
+ * @param {object} endpoint - The endpoint descriptor
+ */
+function applyClassificationBehavior(classification, params, testCase, endpoint) {
+  if (!classification) return;
+
+  switch (classification) {
+    case 'rbac':
+      // Use an invalid/expired bearer token to simulate unauthorized access
+      params.bearerToken = 'invalid-non-admin-token-for-rbac-test';
+      break;
+
+    case 'security':
+      // Generate injection payloads in body fields (only for POST/PUT/PATCH)
+      if (params.method !== 'GET' && params.method !== 'DELETE') {
+        params.body = {
+          search: '<script>alert("xss")</script>',
+          name: "'; DROP TABLE users; --",
+          filter: '{{constructor.constructor("return this")()}}',
+          input: '"><img src=x onerror=alert(1)>'
+        };
+      }
+      break;
+
+    case 'negative':
+      // Generate deliberately invalid data (only override if body is generic)
+      if (params.method !== 'GET' && params.method !== 'DELETE' && isGenericBody(params.body)) {
+        params.body = {
+          email: 'not-an-email',
+          phone: '123',
+          amount: -999,
+          status: 'INVALID_STATUS_VALUE'
+        };
+      }
+      break;
+
+    // 'positive' and 'idempotency' → normal behavior, no modifications
+    default:
+      break;
+  }
+}
+
+/**
+ * Enhanced generateScript that integrates AI augmentation when aiLayer is provided.
+ * This is the async entry point for the pipeline. When aiLayer is null/undefined,
+ * behavior is identical to the sync generateScript.
+ *
+ * @param {object} params - Same as generateScript plus optional aiLayer
+ * @param {object|null} params.aiLayer - Optional AI layer instance
+ * @returns {Promise<string>} Complete JS source code for the test script
+ */
+async function generateScriptWithAi({ testCase, endpoint, config, resultPath, runtime, responseChain, aiBody, aiAssertions, aiLayer }) {
+  // If no aiLayer, delegate directly to the sync generateScript (backwards compatible)
+  if (!aiLayer) {
+    return generateScript({ testCase, endpoint, config, resultPath, runtime, responseChain, aiBody, aiAssertions });
+  }
+
+  // ─── Step 1: Classification (early) ─────────────────────────────────────────
+  const classification = await classifyTestWithAi(testCase, endpoint, aiLayer);
+
+  // ─── Step 2: AI-augmented body generation ───────────────────────────────────
+  const body = await buildRequestBodyWithAi(testCase, endpoint.method, config, responseChain, endpoint, aiLayer, classification);
+
+  // ─── Step 3: AI-augmented assertion inference ───────────────────────────────
+  const assertions = await inferAssertionsWithAi(testCase, endpoint, aiLayer);
+
+  // ─── Step 4: Apply classification-driven behavior ───────────────────────────
+  const mutableParams = {
+    bearerToken: responseChain?.accessToken || runtime?.bearerToken || '',
+    body,
+    method: endpoint.method
+  };
+  applyClassificationBehavior(classification, mutableParams, testCase, endpoint);
+
+  // ─── Step 5: Delegate to sync generateScript with AI-resolved values ────────
+  // Pass the AI-resolved body and assertions via the existing aiBody/aiAssertions parameters
+  return generateScript({
+    testCase,
+    endpoint,
+    config,
+    resultPath,
+    runtime,
+    responseChain,
+    aiBody: mutableParams.body,
+    aiAssertions: assertions
+  });
+}
+
+module.exports = {
+  generateScript,
+  generateScriptWithAi,
+  inferAssertions,
+  inferAssertionsWithAi,
+  buildRequestBody,
+  buildRequestBodyWithAi,
+  classifyTestWithAi,
+  applyClassificationBehavior,
+  isGenericBody,
+  isGenericAssertions,
+  isEndpointSpecific
+};

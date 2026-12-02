@@ -18,7 +18,7 @@ const { chromium } = require('playwright');
 const { info, error } = require('../utils/logger');
 const { authenticateViaUi } = require('../suite/uiAuth');
 const { bootstrapApiAuth } = require('../codegen/apiBootstrapAuth');
-const { runCodegenSuite } = require('../codegen/codegenSuiteRunner');
+const { runClassifiedPipeline } = require('./classifiedPipeline');
 const { deepCrawl } = require('../codegen/deepCrawler');
 const { analyzeFailures } = require('../codegen/failureAnalyzer');
 const { generateScript } = require('../codegen/scriptGenerator');
@@ -64,10 +64,11 @@ async function runUnifiedPipeline({ suiteDir, config, runId, onLog }) {
   log('[PIPELINE] UNIFIED PIPELINE — Starting');
   log('[PIPELINE] ══════════════════════════════════════════════');
 
-  const needsAuth = config.auth?.enabled !== false;
+  const hasCredentials = !!(config.auth?.username && config.auth?.password);
+  const needsAuth = config.auth?.enabled !== false && hasCredentials;
 
   if (needsAuth) {
-    // Primary: API bootstrap auth
+    // Primary: API bootstrap auth (fast, no browser needed)
     log('[PIPELINE] Phase 0: Authentication...');
     try {
       const bootstrapResult = await bootstrapApiAuth({ config, onLog });
@@ -84,7 +85,7 @@ async function runUnifiedPipeline({ suiteDir, config, runId, onLog }) {
       log(`[PIPELINE] API auth failed: ${err.message} — trying UI auth...`);
     }
 
-    // Fallback: Browser UI auth
+    // Fallback: Browser UI auth only if API bootstrap failed
     if (!runtime || !runtime.bearerToken) {
       browser = await chromium.launch({ headless: config.execution?.headless !== false });
       try {
@@ -98,9 +99,10 @@ async function runUnifiedPipeline({ suiteDir, config, runId, onLog }) {
         authenticatedPage = authSession.page;
         log('[PIPELINE] ✓ UI auth succeeded');
       } catch (err) {
-        log(`[PIPELINE] ✗ Authentication failed: ${err.message}`);
+        log(`[PIPELINE] ⚠ Authentication failed: ${err.message} — continuing without auth`);
         if (browser) await browser.close().catch(() => {});
-        throw new Error(`Authentication failed: ${err.message}`);
+        browser = null;
+        runtime = { bearerToken: '', storageStatePath: '' };
       }
     }
   } else {
@@ -146,7 +148,7 @@ async function runUnifiedPipeline({ suiteDir, config, runId, onLog }) {
   let deepCrawlKnowledge = null;
 
   try {
-    // Run Deep Crawler in parallel with API tests
+    // Run Deep Crawler in parallel with classified tests
     // First, launch a page for the deep crawler
     if (browser) {
       const crawlContext = await browser.newContext({
@@ -160,8 +162,8 @@ async function runUnifiedPipeline({ suiteDir, config, runId, onLog }) {
       const deepCrawlPromise = deepCrawl({ page: crawlPage, config, onLog })
         .catch(err => { log(`[PIPELINE] Deep crawl warning: ${err.message}`); return null; });
 
-      // Run API tests from XLSX
-      const { summary, results } = await runCodegenSuite({
+      // Run classified pipeline (classification + execution)
+      const classifiedResult = await runClassifiedPipeline({
         suiteDir,
         config,
         runId,
@@ -169,8 +171,15 @@ async function runUnifiedPipeline({ suiteDir, config, runId, onLog }) {
         onLog
       });
 
-      pipelineResult.phase2.results = results;
-      pipelineResult.phase2.summary = summary;
+      // Map classified results to the expected format
+      const mappedResults = (classifiedResult.results || []).map(r => ({
+        ...r,
+        passed: r.status === 'passed',
+        skipped: r.status === 'skipped'
+      }));
+
+      pipelineResult.phase2.results = mappedResults;
+      pipelineResult.phase2.summary = classifiedResult.summary;
 
       // Wait for deep crawl to finish
       deepCrawlKnowledge = await deepCrawlPromise;
@@ -179,21 +188,31 @@ async function runUnifiedPipeline({ suiteDir, config, runId, onLog }) {
       await crawlPage.close().catch(() => {});
       await crawlContext.close().catch(() => {});
     } else {
-      // No browser — just run API tests
-      const { summary, results } = await runCodegenSuite({
+      // No browser — just run classified pipeline
+      const classifiedResult = await runClassifiedPipeline({
         suiteDir,
         config,
         runId,
         runtime,
         onLog
       });
-      pipelineResult.phase2.results = results;
-      pipelineResult.phase2.summary = summary;
+
+      const mappedResults = (classifiedResult.results || []).map(r => ({
+        ...r,
+        passed: r.status === 'passed',
+        skipped: r.status === 'skipped'
+      }));
+
+      pipelineResult.phase2.results = mappedResults;
+      pipelineResult.phase2.summary = classifiedResult.summary;
     }
 
     log(`[PIPELINE] Phase 2 complete: ${pipelineResult.phase2.summary?.passed || 0} passed, ${pipelineResult.phase2.summary?.failed || 0} failed`);
   } catch (err) {
     log(`[PIPELINE] ⚠ Phase 2 error: ${err.message}`);
+    log(`[PIPELINE] ⚠ Stack: ${err.stack?.split('\n').slice(0,3).join(' | ')}`);
+    // Write error details to a file for debugging
+    try { fs.writeFileSync(path.resolve(process.cwd(), 'reports', `phase2-error-${runId}.txt`), `${err.message}\n\n${err.stack}`, 'utf8'); } catch {}
     pipelineResult.phase2.results = [];
     pipelineResult.phase2.summary = { total: 0, passed: 0, failed: 0, skipped: 0, passRate: '0' };
   }
@@ -287,7 +306,7 @@ async function runUnifiedPipeline({ suiteDir, config, runId, onLog }) {
           }
 
           // Pacing
-          await new Promise(r => setTimeout(r, 4000));
+          await new Promise(r => setTimeout(r, config?.execution?.pacingDelayMs || 1000));
         }
 
         pipelineResult.phase3.retried.push({
@@ -334,8 +353,16 @@ async function runUnifiedPipeline({ suiteDir, config, runId, onLog }) {
     passRate: totalApiTests > 0 ? ((totalPassed / totalApiTests) * 100).toFixed(2) : '0.00'
   };
 
-  // Generate report
-  const reportPaths = writeUnifiedReport({ runId, config, pipelineResult });
+  // Generate single unified report — report-{runId}.html
+  // The classifiedPipeline in Phase 2 writes this report.
+  // If it wasn't generated (e.g. pipeline error), write it here as fallback.
+  const reportPath = path.resolve(process.cwd(), 'reports', `report-${runId}.html`);
+  let reportPaths;
+  if (fs.existsSync(reportPath)) {
+    reportPaths = { html: reportPath };
+  } else {
+    reportPaths = writeUnifiedReport({ runId, config, pipelineResult });
+  }
 
   log(`[PIPELINE] ══════════════════════════════════════════════`);
   log(`[PIPELINE] PIPELINE COMPLETE`);

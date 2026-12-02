@@ -2,6 +2,24 @@ const fs = require("fs");
 const path = require("path");
 const { askOtp } = require("../utils/otpPrompt");
 
+/**
+ * Recursively search a response object for a JWT-shaped string.
+ * Handles non-standard auth responses like { authentication: { token: "eyJ..." } }
+ */
+function findJwtInResponse(obj, depth = 5) {
+  if (!obj || typeof obj !== 'object' || depth <= 0) return null;
+  for (const [key, value] of Object.entries(obj)) {
+    if (typeof value === 'string' && value.startsWith('eyJ') && value.length > 40) {
+      if ((value.match(/\./g) || []).length >= 2) return value;
+    }
+    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      const found = findJwtInResponse(value, depth - 1);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
 async function firstVisible(page, selectors = [], timeout = 8000) {
   for (const selector of selectors) {
     try {
@@ -231,12 +249,17 @@ async function authenticateViaUi({ browser, config, runId }) {
         if (contentType.includes('application/json')) {
           const body = await response.json().catch(() => null);
           if (body) {
-            // Look for token in common response patterns
+            // Look for token in standard response patterns
             const token = body.accessToken || body.access_token || body.token ||
               body.data?.accessToken || body.data?.access_token || body.data?.token ||
               body.data?.tokens?.accessToken || body.data?.tokens?.access_token;
             if (token && typeof token === 'string' && token.length > 20) {
               interceptedToken = token;
+            }
+            // Recursive JWT finder for non-standard responses (e.g. { authentication: { token: "eyJ..." } })
+            if (!interceptedToken) {
+              const jwt = findJwtInResponse(body);
+              if (jwt) interceptedToken = jwt;
             }
           }
         }
@@ -258,6 +281,27 @@ async function authenticateViaUi({ browser, config, runId }) {
   // Extra wait after navigation — give SPA frameworks time to hydrate and render
   await page.waitForTimeout(2000);
 
+  // For SPAs with hash routing (e.g. /#/login), navigate to the login hash if not already there
+  const currentUrl = page.url();
+  if (!currentUrl.includes('/login') && !currentUrl.includes('#/login')) {
+    // Try common SPA login routes
+    const spaLoginPaths = ['/#/login', '/login', '#/login'];
+    for (const hashPath of spaLoginPaths) {
+      try {
+        const loginTarget = loginUrl.replace(/\/?$/, '') + hashPath;
+        await page.goto(loginTarget, { waitUntil: 'domcontentloaded', timeout: 10000 });
+        await page.waitForTimeout(2000);
+        // Check if we now have a login form
+        const hasForm = await page.locator('input[type="password"], input[name="password"]').first().isVisible().catch(() => false);
+        if (hasForm) break;
+      } catch { /* try next */ }
+    }
+  }
+
+  // Wait for network to settle (SPA hydration)
+  await page.waitForLoadState('networkidle').catch(() => {});
+  await page.waitForTimeout(1000);
+
   const userInput = await firstVisible(
     page,
     config.auth?.usernameSelectors || [],
@@ -271,12 +315,23 @@ async function authenticateViaUi({ browser, config, runId }) {
   const passInput = await firstVisible(
     page,
     config.auth?.passwordSelectors || [],
-    10000
+    15000  // increased from 10s for SPA rendering
   );
   if (!passInput) {
-    throw new Error("UI auth failed: password input not found");
+    // Fallback: try getByLabel for Angular Material / shadowed inputs
+    try {
+      const labeledPass = page.getByLabel(/password/i).first();
+      if (await labeledPass.isVisible({ timeout: 5000 })) {
+        await labeledPass.fill(String(password || ""));
+      } else {
+        throw new Error("UI auth failed: password input not found");
+      }
+    } catch {
+      throw new Error("UI auth failed: password input not found");
+    }
+  } else {
+    await passInput.fill(String(password || ""));
   }
-  await passInput.fill(String(password || ""));
 
   const submitted = await maybeClick(page, config.auth?.submitSelectors || []);
   if (!submitted) {

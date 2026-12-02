@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>How to Use — TestEngine</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/icon?family=Material+Symbols+Outlined" rel="stylesheet">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Inter', sans-serif; background: #f8fafc; color: #1e293b; line-height: 1.7; }
+  
+  .top-bar { background: #0f172a; padding: 16px 32px; display: flex; align-items: center; justify-content: space-between; }
+  .top-bar h1 { color: #fff; font-size: 1.2rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .top-bar a { color: #94a3b8; text-decoration: none; font-size: 0.85rem; display: flex; align-items: center; gap: 4px; }
+  .top-bar a:hover { color: #fff; }
+
+  .hero { background: linear-gradient(135deg, #1e40af 0%, #7c3aed 100%); padding: 60px 32px; text-align: center; color: #fff; }
+  .hero h2 { font-size: 2.2rem; font-weight: 800; margin-bottom: 12px; }
+  .hero p { font-size: 1.1rem; opacity: 0.9; max-width: 700px; margin: 0 auto; }
+
+  .container { max-width: 900px; margin: 0 auto; padding: 40px 20px; }
+  
+  .section { background: #fff; border-radius: 16px; padding: 32px; margin-bottom: 24px; box-shadow: 0 1px 3px rgba(0,0,0,0.06); border: 1px solid #e2e8f0; }
+  .section h3 { font-size: 1.3rem; font-weight: 700; margin-bottom: 16px; display: flex; align-items: center; gap: 10px; color: #1e293b; }
+  .section h3 .num { background: #3b82f6; color: #fff; width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 0.85rem; font-weight: 700; flex-shrink: 0; }
+  .section h4 { font-size: 1rem; font-weight: 600; margin: 20px 0 8px; color: #334155; }
+  .section p { margin-bottom: 12px; color: #475569; font-size: 0.9rem; }
+  .section ul { margin: 8px 0 16px 20px; }
+  .section li { margin-bottom: 6px; color: #475569; font-size: 0.9rem; }
+
+  .code-block { background: #1e293b; color: #e2e8f0; padding: 16px 20px; border-radius: 10px; font-family: 'JetBrains Mono', monospace, monospace; font-size: 0.82rem; overflow-x: auto; margin: 12px 0; line-height: 1.8; white-space: pre-wrap; }
+  .code-block .comment { color: #64748b; }
+  .code-block .highlight { color: #22d3ee; }
+  .code-block .string { color: #a5f3fc; }
+  .code-block .good { color: #4ade80; }
+  .code-block .bad { color: #f87171; }
+
+  .tip-box { background: #f0fdf4; border: 1px solid #86efac; border-radius: 10px; padding: 16px; margin: 16px 0; }
+  .tip-box strong { color: #166534; }
+  .tip-box p { color: #166534; margin: 0; font-size: 0.85rem; }
+  
+  .warn-box { background: #fffbeb; border: 1px solid #fcd34d; border-radius: 10px; padding: 16px; margin: 16px 0; }
+  .warn-box strong { color: #92400e; }
+  .warn-box p { color: #92400e; margin: 0; font-size: 0.85rem; }
+
+  .table-wrap { overflow-x: auto; margin: 16px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+  th { background: #f1f5f9; padding: 10px 12px; text-align: left; font-weight: 600; color: #334155; border-bottom: 2px solid #e2e8f0; }
+  td { padding: 10px 12px; border-bottom: 1px solid #f1f5f9; color: #475569; vertical-align: top; }
+  tr:hover td { background: #f8fafc; }
+
+  .flow-diagram { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin: 20px 0; }
+  .flow-step { background: #eff6ff; border: 2px solid #3b82f6; border-radius: 12px; padding: 12px 16px; text-align: center; min-width: 120px; }
+  .flow-step .label { font-size: 0.7rem; color: #3b82f6; font-weight: 700; text-transform: uppercase; }
+  .flow-step .desc { font-size: 0.82rem; font-weight: 600; color: #1e40af; margin-top: 4px; }
+  .flow-arrow { color: #3b82f6; font-size: 1.5rem; font-weight: 700; }
+
+  .badge-good { display: inline-block; background: #dcfce7; color: #166534; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; }
+  .badge-bad { display: inline-block; background: #fee2e2; color: #991b1b; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; }
+
+  .footer { text-align: center; padding: 40px; color: #94a3b8; font-size: 0.8rem; }
+</style>
+</head>
+<body>
+
+<div class="top-bar">
+  <h1><span class="material-symbols-outlined">science</span> TestEngine</h1>
+  <a href="/"><span class="material-symbols-outlined" style="font-size:18px">arrow_back</span> Back to Dashboard</a>
+</div>
+
+<div class="hero">
+  <h2>How to Use TestEngine</h2>
+  <p>Complete guide to autonomous UI testing — from URL input to full report with screenshots</p>
+</div>
+
+<div class="container">
+
+<!-- OVERVIEW -->
+<div class="section">
+  <h3><span class="num">0</span> What This Tool Does</h3>
+  <p>TestEngine is an <strong>autonomous QA framework</strong> that takes your web application URL and a test case file (XLSX/CSV), then:</p>
+  <ul>
+    <li>Crawls your site to discover pages and interactive elements</li>
+    <li>Uses AI to map each test case to the correct page</li>
+    <li>Launches a real browser and executes every test step automatically</li>
+    <li>Takes screenshots, captures network calls, and evaluates expected results</li>
+    <li>Generates a detailed HTML report with pass/fail status for each test</li>
+  </ul>
+  
+  <div class="flow-diagram">
+    <div class="flow-step"><div class="label">Phase 1</div><div class="desc">Deep Crawl</div></div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-step"><div class="label">Phase 2</div><div class="desc">AI Mapping</div></div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-step"><div class="label">Phase 3</div><div class="desc">Guided Execution</div></div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-step"><div class="label">Output</div><div class="desc">HTML Report</div></div>
+  </div>
+</div>
+
+<!-- STEP 1: URL -->
+<div class="section">
+  <h3><span class="num">1</span> Provide the Target URL</h3>
+  <p>Enter the <strong>frontend URL</strong> of the application you want to test. This is the URL users access in their browser.</p>
+  
+  <h4>What to enter:</h4>
+  <div class="code-block"><span class="good">✓ GOOD:</span>  https://myapp.example.com
+<span class="good">✓ GOOD:</span>  https://staging.myapp.com
+<span class="good">✓ GOOD:</span>  http://192.168.1.100:3000
+<span class="good">✓ GOOD:</span>  https://myapp.com/register  <span class="comment">(start from specific page)</span>
+
+<span class="bad">✗ BAD:</span>   myapp.com  <span class="comment">(missing http/https)</span>
+<span class="bad">✗ BAD:</span>   http://localhost:3000  <span class="comment">(not accessible from server)</span>
+<span class="bad">✗ BAD:</span>   https://api.myapp.com/v1  <span class="comment">(API URL, not frontend)</span></div>
+
+  <div class="tip-box">
+    <strong>💡 Tip:</strong>
+    <p>If your app requires login to access test pages, provide credentials in the auth fields. If the pages you're testing are public (like a registration page), you can leave credentials empty.</p>
+  </div>
+
+  <h4>Backend API URL (Optional):</h4>
+  <p>If your frontend and backend are on different ports/domains, click "Add backend API URL" and enter the API base URL. This helps the crawler intercept network requests.</p>
+  <div class="code-block"><span class="comment">Frontend:</span>  https://myapp.com
+<span class="comment">Backend:</span>   https://api.myapp.com/v1  <span class="comment">(or http://myapp.com:8080/api)</span></div>
+</div>
+
+<!-- STEP 2: XLSX -->
+<div class="section">
+  <h3><span class="num">2</span> Prepare Your Test Case File (XLSX/CSV)</h3>
+  <p>This is the most important part. Your test cases tell the tool <strong>exactly what to do</strong> and <strong>what to expect</strong>.</p>
+
+  <h4>Required Columns:</h4>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Column</th><th>Required</th><th>Description</th></tr></thead>
+      <tbody>
+        <tr><td><strong>ID</strong></td><td>Yes</td><td>Unique identifier (e.g., TC-001, REG-001)</td></tr>
+        <tr><td><strong>Module</strong></td><td>No</td><td>Feature group (e.g., Login, Registration)</td></tr>
+        <tr><td><strong>Title</strong></td><td>Yes</td><td>Short description of what the test verifies</td></tr>
+        <tr><td><strong>Steps</strong></td><td>Yes</td><td>Numbered steps — ONE action per line (see format below)</td></tr>
+        <tr><td><strong>Test Data</strong></td><td>No</td><td>Input values used in the test</td></tr>
+        <tr><td><strong>Expected Result</strong></td><td>Yes</td><td>What should appear on the page after steps execute</td></tr>
+        <tr><td><strong>Test Type</strong></td><td>No</td><td>Positive, Negative, etc.</td></tr>
+        <tr><td><strong>Priority</strong></td><td>No</td><td>High, Medium, Low</td></tr>
+        <tr><td><strong>Preconditions</strong></td><td>No</td><td>State required before test starts</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h4>Step Format — Critical Rules:</h4>
+  <p>Each step must be a <strong>single, concrete action</strong>. The tool reads these literally.</p>
+  
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Action</th><th>Format</th><th>Example</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Navigate</strong></td><td><code>Navigate to /path</code></td><td><code>Navigate to /login</code></td></tr>
+        <tr><td><strong>Click</strong></td><td><code>Click [exact button text]</code></td><td><code>Click Sign In</code>, <code>Click Continue</code></td></tr>
+        <tr><td><strong>Fill / Enter</strong></td><td><code>Fill [value] in [placeholder text]</code></td><td><code>Fill test@email.com in Email</code></td></tr>
+        <tr><td><strong>Upload</strong></td><td><code>Upload a [file type] file</code></td><td><code>Upload a JPG file</code>, <code>Upload a large PDF over 5MB</code></td></tr>
+        <tr><td><strong>Select</strong></td><td><code>Select [option] from [dropdown]</code></td><td><code>Select India from Country</code></td></tr>
+        <tr><td><strong>Wait</strong></td><td><code>Wait for [condition]</code></td><td><code>Wait for loading to complete</code></td></tr>
+        <tr><td><strong>Verify</strong></td><td><code>Verify [condition]</code></td><td><code>Verify Submit button is disabled</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h4>Finding the right text for steps:</h4>
+  <p>Open your browser's DevTools (F12) and inspect the page to find:</p>
+  <ul>
+    <li><strong>Button text</strong> — The exact text visible on the button (case-sensitive)</li>
+    <li><strong>Input placeholder</strong> — The gray hint text inside input fields</li>
+    <li><strong>Error messages</strong> — The exact text shown for validation errors</li>
+  </ul>
+
+  <div class="code-block"><span class="comment">── GOOD Example (test case that works) ──</span>
+
+<span class="highlight">ID:</span> REG-001
+<span class="highlight">Steps:</span>
+  1. Navigate to /register
+  2. Click Exporter
+  3. Click Continue
+  4. Fill ABC123 in Enter importer-exporter code
+  5. Click Verify and Continue
+<span class="highlight">Expected Result:</span> IEC code must be 10 alphanumeric characters</div>
+
+  <div class="code-block"><span class="comment">── BAD Example (test case that fails) ──</span>
+
+<span class="highlight">ID:</span> REG-001
+<span class="highlight">Steps:</span>
+  1. Open registration page  <span class="bad">← vague, which page?</span>
+  2. Click on the Sign Up button  <span class="bad">← "Sign Up" doesn't exist on this site</span>
+  3. Enter a valid IEC code  <span class="bad">← no actual value, no target field</span>
+  4. Complete the form  <span class="bad">← multiple actions in one step</span>
+<span class="highlight">Expected Result:</span> Registration is successful and user is redirected  <span class="bad">← not literal page text</span></div>
+
+  <div class="warn-box">
+    <strong>⚠️ Key Rule:</strong>
+    <p>The "Click" step text must match EXACTLY what's visible on the button. If the site says "Verify and Continue", don't write "Click Submit" or "Click Next".</p>
+  </div>
+
+  <h4>Expected Result — How to write it:</h4>
+  <ul>
+    <li><strong>Best:</strong> Use the <em>exact error/success message text</em> from the website (e.g., <code>Please enter your IEC Code</code>)</li>
+    <li><strong>Good:</strong> Use the <em>placeholder text</em> of a field that should appear (e.g., <code>Enter importer-exporter code</code>)</li>
+    <li><strong>OK:</strong> Describe it semantically — AI will try to match the meaning (e.g., <code>File format error displayed</code>)</li>
+    <li><strong>For disabled buttons:</strong> Use <code>button is disabled</code> or <code>cannot proceed</code></li>
+  </ul>
+
+  <h4>File upload tests:</h4>
+  <p>The tool auto-generates appropriate test files. Just specify the type:</p>
+  <div class="code-block"><span class="good">Upload a JPG file</span>          → generates a real .jpg image
+<span class="good">Upload a PDF file</span>          → generates a valid .pdf
+<span class="good">Upload a large PDF over 5MB</span> → generates a 5.2MB .pdf
+<span class="good">Upload a wrong PDF</span>         → generates a .pdf with wrong content
+<span class="good">Upload a DOC file</span>          → generates a .doc (non-PDF for format tests)</div>
+</div>
+
+<!-- STEP 3: RUN -->
+<div class="section">
+  <h3><span class="num">3</span> Run the Test</h3>
+  <p>Click the <strong>"Run Autonomous Codegen Suite"</strong> button (the green one). The pipeline will:</p>
+  <ol style="margin: 12px 0 12px 20px; color: #475569; font-size: 0.9rem;">
+    <li style="margin-bottom:8px"><strong>Authenticate</strong> (if credentials provided) — logs in via API or browser</li>
+    <li style="margin-bottom:8px"><strong>Classify</strong> — determines which tests are UI tests</li>
+    <li style="margin-bottom:8px"><strong>Phase 1: Crawl</strong> — discovers pages and elements on your site (~20 seconds)</li>
+    <li style="margin-bottom:8px"><strong>Phase 2: AI Mapping</strong> — maps each test case to the right page (~15 seconds)</li>
+    <li style="margin-bottom:8px"><strong>Phase 3: Execute</strong> — runs each test with real browser interactions (varies)</li>
+    <li style="margin-bottom:8px"><strong>Report</strong> — generates HTML report with screenshots and results</li>
+  </ol>
+  
+  <p>Monitor progress in the live console panel at the bottom of the dashboard.</p>
+
+  <div class="tip-box">
+    <strong>💡 Time estimate:</strong>
+    <p>~30 seconds per test case (includes navigation, AI interpretation, and screenshot capture). 10 tests ≈ 5 minutes. 55 tests ≈ 25-30 minutes.</p>
+  </div>
+</div>
+
+<!-- STEP 4: REPORT -->
+<div class="section">
+  <h3><span class="num">4</span> Read the Report</h3>
+  <p>After completion, click the report link shown in the console. The report includes:</p>
+  <ul>
+    <li><strong>Summary cards</strong> — Total, Passed, Failed, Skipped, Pass Rate</li>
+    <li><strong>Per-test details</strong> — Status badge, step execution log, failure reasons</li>
+    <li><strong>Screenshots</strong> — Before and after each test (expandable)</li>
+    <li><strong>Network capture</strong> — API calls made during each test</li>
+    <li><strong>Download button</strong> — Download the original XLSX/CSV that was used</li>
+  </ul>
+
+  <h4>Understanding results:</h4>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Status</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td><span class="badge-good">PASSED</span></td><td>Steps executed and expected result was found on the page</td></tr>
+        <tr><td><span class="badge-bad">FAILED</span></td><td>Steps couldn't complete OR expected result not found. Check failure reason and screenshot.</td></tr>
+        <tr><td style="color:#f59e0b;font-weight:600">SKIPPED</td><td>AI couldn't confidently map this test to any discovered page</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- STEP 5: TROUBLESHOOTING -->
+<div class="section">
+  <h3><span class="num">5</span> Troubleshooting</h3>
+  
+  <h4>Tests fail with "Element not found"</h4>
+  <p>The button/input text in your step doesn't match what's actually on the page. Open DevTools, inspect the element, and use its exact text.</p>
+  
+  <h4>Tests fail with "Expected result not found"</h4>
+  <p>The expected text isn't appearing on the page after execution. Check the screenshot to see what the page actually shows, then update your expected result to match the actual error/success message.</p>
+  
+  <h4>All tests are "Skipped"</h4>
+  <p>The AI mapping failed — likely an API key issue or the AI couldn't match test cases to discovered pages. Check the console for AI error messages.</p>
+  
+  <h4>Tests timeout</h4>
+  <p>The page takes too long to load, or a button/element doesn't appear within 15 seconds. This often means the page requires a prior step (like login) that wasn't included in the test steps.</p>
+
+  <h4>Screenshots are broken in report</h4>
+  <p>Make sure the server is running when viewing the report. Screenshots are served from <code>/evidence/{runId}/</code> and require the server to be active.</p>
+</div>
+
+<!-- CHECKLIST -->
+<div class="section">
+  <h3><span class="num">✓</span> Pre-Flight Checklist</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Check</th><th>Details</th></tr></thead>
+      <tbody>
+        <tr><td>☐ URL accessible</td><td>Can you open the target URL in a regular browser?</td></tr>
+        <tr><td>☐ XLSX has ID column</td><td>Every test case row has a non-empty ID</td></tr>
+        <tr><td>☐ Steps use exact text</td><td>Button/input text matches what's on the page</td></tr>
+        <tr><td>☐ One action per step</td><td>Don't combine "Fill email and click submit" in one step</td></tr>
+        <tr><td>☐ Expected result is literal</td><td>Use the exact error message text, not a paraphrase</td></tr>
+        <tr><td>☐ Fill steps have value + target</td><td>Format: <code>Fill [value] in [placeholder]</code></td></tr>
+        <tr><td>☐ API key configured</td><td>Check .env has a working GEMINI_API_KEY or equivalent</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+</div>
+
+<div class="footer">
+  TestEngine — Autonomous QA Framework<br>
+  <a href="/" style="color:#3b82f6;text-decoration:none">← Back to Dashboard</a>
+</div>
+
+</body>
+</html>

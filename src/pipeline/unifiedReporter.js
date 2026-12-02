@@ -194,7 +194,7 @@ th{background:#fafafa;font-weight:600}
 </body>
 </html>`;
 
-  const htmlPath = path.join(REPORTS_DIR, `unified-report-${runId}.html`);
+  const htmlPath = path.join(REPORTS_DIR, `report-${runId}.html`);
   fs.writeFileSync(htmlPath, html, 'utf8');
 
   return { html: htmlPath };

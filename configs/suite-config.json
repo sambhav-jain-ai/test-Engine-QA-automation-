@@ -84,30 +84,46 @@
   },
   "execution": {
     "browser": "chromium",
-    "headless": false,
+    "headless": true,
     "screenshot": true,
     "captureConsoleErrors": true,
     "captureNetworkFailures": true,
     "timeoutMs": 45000,
+    "pacingDelayMs": 2000,
     "logLevel": "info"
   },
   "ai": {
     "enabled": true,
-    "provider": "ollama",
-    "model": "qwen2.5:1.5b",
-    "baseUrl": "http://localhost:11434",
-    "timeout": 30000,
-    "fallbackProvider": "openrouter",
-    "fallbackModel": "nex-agi/nex-n2-pro:free",
+    "provider": "gemini",
+    "model": "gemini-2.5-flash",
+    "timeout": 60000,
+    "confidenceThreshold": 0.6,
+    "maxPromptChars": 4000,
+    "cache": true,
+    "cachePath": "configs/tmp/ai-cache.json",
+    "circuitBreaker": {
+      "failureThreshold": 3,
+      "windowMs": 60000
+    },
+    "fallbackProvider": "none",
+    "fallbackModel": "",
+    "orchestration": {
+      "enableGraph": true,
+      "parallelNodes": true,
+      "tracing": true
+    },
     "features": {
       "testDataGeneration": true,
-      "assertionInference": true,
+      "assertionInference": false,
       "negativeTestAwareness": true,
-      "dependencyResolution": true,
-      "fixtureDiscovery": true,
-      "selfHealing": true
-    },
-    "cache": true
+      "dependencyResolution": false,
+      "fixtureDiscovery": false,
+      "selfHealing": true,
+      "methodInference": true,
+      "pathResolution": false,
+      "responseChainIntelligence": false,
+      "errorRecovery": true
+    }
   },
   "expectations": {
     "noCriticalConsoleErrors": false,
@@ -162,23 +178,16 @@
         "generic-api": "/admin/health"
       }
     },
-    "fixtures": {
-      "defaultId": "1",
-      "bookingId": "1",
-      "riderId": "1",
-      "roleId": "1",
-      "logId": "1",
-      "notificationId": "1",
-      "refundId": "1",
-      "flagId": "1",
-      "requestId": "1",
-      "vehicleId": "1",
-      "userId": "1"
-    }
+    "fixtures": {}
   },
   "upgrade": {
-    "openapi": { "enabled": true },
-    "bruno": { "enabled": true, "collectionName": "Test Suite API" },
+    "openapi": {
+      "enabled": true
+    },
+    "bruno": {
+      "enabled": true,
+      "collectionName": "Test Suite API"
+    },
     "schemathesis": {
       "enabled": true,
       "maxExamples": 15,

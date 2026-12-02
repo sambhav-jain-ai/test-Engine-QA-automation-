@@ -94,11 +94,10 @@ async function main() {
       log(`[ENGINE] API bootstrap failed: ${err.message}`);
     }
 
-    // Fallback to UI auth
+    // Fallback to UI auth only if API bootstrap failed
     if (!runtime || !runtime.bearerToken) {
       const browserType = getBrowserLauncher(config.execution?.browser || 'chromium');
       browser = await browserType.launch({ headless: config.execution?.headless !== false });
-
       try {
         log(`[ENGINE] Authenticating via UI...`);
         const authSession = await authenticateViaUi({ browser, config, runId });
@@ -106,7 +105,7 @@ async function main() {
           bearerToken: authSession.bearerToken || '',
           storageStatePath: authSession.storageStatePath || ''
         };
-        crawlPage = authSession.page; // Reuse authenticated page for crawl
+        crawlPage = authSession.page;
         log(`[ENGINE] ✓ UI auth succeeded`);
       } catch (err) {
         error(`[ENGINE] Authentication failed: ${err.message}`);

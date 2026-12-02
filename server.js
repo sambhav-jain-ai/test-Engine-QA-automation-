@@ -10,13 +10,14 @@
  *   GET  /api/v1/complete/:runId    → check if job finished + get report URL
  *   GET  /api/v1/reports            → list all generated reports
  *   POST /api/v1/upload-suite       → upload an XLSX/CSV test suite file
- *   POST /api/v1/run-codegen        → AUTONOMOUS: reads Endpoints column, generates + runs Playwright scripts
+ *   POST /api/v1/run-codegen        → CLASSIFIED: classifies + runs test cases via classified pipeline
  *   POST /api/v1/run-xlsx-suite     → run full 4-step pipeline (Discovery → Map → Suite)
- *   POST /api/v1/run-quick          → quick crawl+test, no XLSX needed
+
  *
- * CODEGEN PIPELINE (autonomous, 2 steps):
- *   Step 1: Auth via Playwright UI (OTP supported)
- *   Step 2: agent-codegen-suite.js → reads Endpoints column → generates scripts → runs → HTML report
+ * CODEGEN PIPELINE (autonomous, 3 steps):
+ *   Step 1: Auth via API bootstrap or Playwright UI (OTP supported)
+ *   Step 2: Classify test cases from XLSX (ui / backend / mixed)
+ *   Step 3: Execute classified pipeline → Produce HTML report
  *
  * XLSX PIPELINE (4 steps, run automatically in sequence):
  *   Step 1: agent-discovery.js       → Playwright + Crawl4AI crawl, discovery-catalog-{runId}.json
@@ -75,7 +76,7 @@ const upload = multer({
 const logStore     = {};   // { runId: string[] }
 const completions  = {};   // { runId: { done, exitCode, report_url, steps? } }
 const otpRequests  = {};   // { runId: { pending: true, resolve: fn, timestamp } }
-const MAX_LINES    = 4000;
+const MAX_LINES    = 30000;
 
 function log(runId, line) {
   if (!logStore[runId]) logStore[runId] = [];
@@ -124,7 +125,7 @@ function buildConfig(payload, runId) {
   if (normalizedTarget) {
     try {
       const parsed = new URL(normalizedTarget);
-      targetOrigin = parsed.origin; // e.g. "http://10.10.9.123:5173"
+      targetOrigin = parsed.origin;
       // If the user pasted the full login URL, extract the path; otherwise default
       if (/login/i.test(parsed.pathname)) {
         targetLoginPath = parsed.pathname;
@@ -145,7 +146,9 @@ function buildConfig(payload, runId) {
 
   // ── Override baseUrl and allowedDomains ──────────────────────────────────
   if (targetOrigin) {
-    base.baseUrl = targetOrigin;
+    // Use the full normalized target URL (with path) as baseUrl for crawling,
+    // so the crawler starts at the exact page the user specified (e.g. /register)
+    base.baseUrl = normalizedTarget || targetOrigin;
     try {
       base.allowedDomains = [new URL(targetOrigin).hostname];
     } catch {
@@ -166,10 +169,17 @@ function buildConfig(payload, runId) {
   if (auth.username) {
     base.auth.username = auth.username;
     if (base.suites?.credentials?.admin) base.suites.credentials.admin.username = auth.username;
+  } else {
+    // No credentials provided — clear placeholders so auth is skipped
+    base.auth.username = '';
+    if (base.suites?.credentials?.admin) base.suites.credentials.admin.username = '';
   }
   if (auth.password) {
     base.auth.password = auth.password;
     if (base.suites?.credentials?.admin) base.suites.credentials.admin.password = auth.password;
+  } else {
+    base.auth.password = '';
+    if (base.suites?.credentials?.admin) base.suites.credentials.admin.password = '';
   }
 
   // ── Override API base URL ─────────────────────────────────────────────────
@@ -180,6 +190,16 @@ function buildConfig(payload, runId) {
   }
 
   if (payload.upgrade) base.upgrade = { ...(base.upgrade || {}), ...payload.upgrade };
+
+  // Screenshot toggle from frontend (defaults to true)
+  if (!base.execution) base.execution = {};
+  base.execution.screenshot = true;
+
+  // AI batch size from frontend dropdown
+  if (payload.aiBatchSize) {
+    if (!base.ai) base.ai = {};
+    base.ai.batchSize = parseInt(payload.aiBatchSize, 10) || 20;
+  }
 
   const cfgPath = path.join(TMP_DIR, `config-${runId}.json`);
   fs.writeFileSync(cfgPath, JSON.stringify(base, null, 2), 'utf8');
@@ -290,13 +310,12 @@ function runAgent(scriptPath, args, runId) {
 }
 
 /**
- * Find the most recently modified HTML report matching a prefix in reports/.
- * @param {string} [prefix] - optional filename prefix filter (e.g. 'codegen-suite-report-')
+ * Find the most recently modified HTML report in reports/.
  */
-function latestHtmlReport(prefix) {
+function latestHtmlReport() {
   try {
     return fs.readdirSync(REPORTS_DIR)
-      .filter(f => f.endsWith('.html') && (!prefix || f.startsWith(prefix)))
+      .filter(f => f.endsWith('.html') && f.startsWith('report-'))
       .map(f => ({ f, t: fs.statSync(path.join(REPORTS_DIR, f)).mtimeMs }))
       .sort((a, b) => b.t - a.t)
       .map(x => `/reports/${x.f}`)[0] || null;
@@ -304,16 +323,15 @@ function latestHtmlReport(prefix) {
 }
 
 /**
- * Find the HTML report for a specific runId by checking known report filename patterns.
- * Falls back to the latest matching report if exact match not found.
+ * Find the HTML report for a specific runId.
+ * Uses the unified naming pattern: report-{runId}.html
  */
-function reportForRun(runId, prefix) {
-  // Try exact filename first
-  const exactName = `${prefix}${runId}.html`;
+function reportForRun(runId) {
+  const exactName = `report-${runId}.html`;
   const exactPath = path.join(REPORTS_DIR, exactName);
   if (fs.existsSync(exactPath)) return `/reports/${exactName}`;
-  // Fall back to latest with prefix
-  return latestHtmlReport(prefix);
+  // Fall back to latest report
+  return latestHtmlReport();
 }
 
 /** Find the most recent JSON file starting with a given prefix in reports/ */
@@ -388,6 +406,22 @@ app.post('/api/v1/upload-suite', upload.single('suite_file'), (req, res) => {
   });
 });
 
+// ── DELETE UPLOADED SUITE FILE ─────────────────────────────────────────────────
+app.delete('/api/v1/upload-suite', (req, res) => {
+  try {
+    const files = fs.readdirSync(SUITES_DIR).filter(f => /\.(xlsx|xls|csv)$/i.test(f));
+    if (files.length === 0) {
+      return res.status(404).json({ error: 'No suite file found to delete.' });
+    }
+    for (const f of files) {
+      fs.unlinkSync(path.join(SUITES_DIR, f));
+    }
+    res.json({ success: true, message: `Removed ${files.length} file(s).`, removed: files });
+  } catch (err) {
+    res.status(500).json({ error: `Delete failed: ${err.message}` });
+  }
+});
+
 // ── UNIFIED PIPELINE (Single "Start Test" button) ─────────────────────────────
 // Runs all 3 phases: UI Crawl → API Testing → AI Retry
 app.post('/api/v1/run-unified', async (req, res) => {
@@ -395,14 +429,23 @@ app.post('/api/v1/run-unified', async (req, res) => {
   const payload = req.body || {};
   logStore[runId] = [];
 
+  // ── Validation (instant) ──
   if (!payload.target_url) {
     return res.status(400).json({ error: 'target_url is required', runId });
+  }
+  try { new URL(payload.target_url); } catch {
+    return res.status(400).json({ error: 'target_url is not a valid URL (must start with http:// or https://)', runId });
+  }
+  if (payload.backend_url) {
+    try { new URL(payload.backend_url); } catch {
+      return res.status(400).json({ error: 'backend_url is not a valid URL (must start with http:// or https://)', runId });
+    }
   }
 
   const suiteFiles = fs.readdirSync(SUITES_DIR).filter(f => /\.(xlsx|xls|csv)$/i.test(f));
   if (!suiteFiles.length) {
     return res.status(400).json({
-      error: 'No XLSX/CSV found in test_suites/admin/. Upload your file first.',
+      error: 'No XLSX/CSV found. Please upload an Excel or CSV file first.',
       runId
     });
   }
@@ -484,22 +527,31 @@ app.post('/api/v1/run-unified', async (req, res) => {
   }
 });
 
-// ── AUTONOMOUS CODEGEN PIPELINE ───────────────────────────────────────────────
-// Reads the Endpoints column from the XLSX, generates + executes Playwright
-// scripts on the fly. No discovery needed.
+// ── AUTONOMOUS CODEGEN PIPELINE (Classified) ─────────────────────────────────
+// Reads the XLSX, classifies test cases, logs classification summary,
+// then executes through the classified pipeline (backend → UI → mixed).
 app.post('/api/v1/run-codegen', async (req, res) => {
   const runId   = Date.now().toString();
   const payload = req.body || {};
   logStore[runId] = [];
 
+  // ── Validation (instant) ──
   if (!payload.target_url) {
     return res.status(400).json({ error: 'target_url is required', runId });
+  }
+  try { new URL(payload.target_url); } catch {
+    return res.status(400).json({ error: 'target_url is not a valid URL (must start with http:// or https://)', runId });
+  }
+  if (payload.backend_url) {
+    try { new URL(payload.backend_url); } catch {
+      return res.status(400).json({ error: 'backend_url is not a valid URL (must start with http:// or https://)', runId });
+    }
   }
 
   const suiteFiles = fs.readdirSync(SUITES_DIR).filter(f => /\.(xlsx|xls|csv)$/i.test(f));
   if (!suiteFiles.length) {
     return res.status(400).json({
-      error: 'No XLSX/CSV found in test_suites/admin/. Upload your file first.',
+      error: 'No XLSX/CSV found. Please upload an Excel or CSV file first.',
       runId
     });
   }
@@ -512,27 +564,128 @@ app.post('/api/v1/run-codegen', async (req, res) => {
     runId,
     status: 'started',
     poll_url: `/api/v1/status/${runId}`,
-    message: 'Autonomous codegen suite started: Auth → Generate Scripts → Execute → Report'
+    message: 'Classified pipeline started: Auth → Classify → Execute → Report'
   });
 
   log(runId, '\n[CODEGEN] ══════════════════════════════════════════════');
-  log(runId, '[CODEGEN] Autonomous Endpoint-Driven Suite');
+  log(runId, '[CODEGEN] Classified Endpoint-Driven Suite');
   log(runId, '[CODEGEN] ⚠️  If OTP is required, enter it in the web UI when prompted');
   log(runId, '[CODEGEN] ══════════════════════════════════════════════');
 
   try {
-    const codegenScript = path.resolve(__dirname, 'src', 'agent-codegen-suite-v2.js');
-    const { exitCode } = await runAgent(codegenScript, ['--config', cfgPath, '--suite-dir', SUITES_DIR, '--run-id', runId], runId);
+    const { runCrawlMapExecute } = require('./src/pipeline/crawlMapExecute');
+    const { loadConfig } = require('./src/utils/configLoader');
+    const { bootstrapApiAuth } = require('./src/codegen/apiBootstrapAuth');
+    const { setOtpCallback } = require('./src/utils/otpPrompt');
+    const config = loadConfig(cfgPath);
 
-    // Look specifically for the codegen report for this runId — never pick up old mapping reports
-    const reportUrl = reportForRun(runId, 'codegen-suite-report-');
+    // ── Authentication (same OTP flow as before) ────────────────────────────
+    // Register in-process OTP callback so askOtp() routes through the web UI
+    setOtpCallback((message) => {
+      return new Promise((resolve, reject) => {
+        const responseFile = path.join(TMP_DIR, `otp-response-${runId}.txt`);
+        try { fs.unlinkSync(responseFile); } catch {}
+
+        otpRequests[runId] = { pending: true, message: message || 'Enter OTP code', timestamp: Date.now() };
+        log(runId, `[OTP] 🔑 OTP required — enter it in the web UI`);
+
+        const POLL_INTERVAL = 500;
+        const MAX_WAIT = 300000; // 5 minutes
+        const startTime = Date.now();
+
+        const timer = setInterval(() => {
+          try {
+            if (fs.existsSync(responseFile)) {
+              const otp = fs.readFileSync(responseFile, 'utf8').trim();
+              clearInterval(timer);
+              try { fs.unlinkSync(responseFile); } catch {}
+              resolve(otp);
+            } else if (Date.now() - startTime > MAX_WAIT) {
+              clearInterval(timer);
+              reject(new Error('OTP timeout: no response received within 5 minutes'));
+            }
+          } catch {}
+        }, POLL_INTERVAL);
+      });
+    });
+
+    let runtime = null;
+    const hasCredentials = !!(config.auth?.username && config.auth?.password);
+    const needsAuth = config.auth?.enabled !== false && hasCredentials;
+
+    if (needsAuth) {
+      // Primary: API bootstrap auth (fast, no browser)
+      log(runId, '[CODEGEN] Authenticating via API bootstrap...');
+      try {
+        const bootstrapResult = await bootstrapApiAuth({ config, onLog: (line) => log(runId, line) });
+        if (bootstrapResult.accessToken) {
+          runtime = {
+            bearerToken: bootstrapResult.accessToken,
+            storageStatePath: '',
+            refreshToken: bootstrapResult.refreshToken || '',
+            tempToken: bootstrapResult.tempToken || ''
+          };
+          log(runId, '[CODEGEN] ✓ API auth succeeded — bearer token obtained');
+        }
+      } catch (err) {
+        log(runId, `[CODEGEN] API auth failed: ${err.message} — trying UI auth...`);
+      }
+
+      // Fallback: Browser UI auth (supports OTP via web UI)
+      if (!runtime || !runtime.bearerToken) {
+        try {
+          const { chromium } = require('playwright');
+          const { authenticateViaUi } = require('./src/suite/uiAuth');
+          const browser = await chromium.launch({ headless: config.execution?.headless !== false });
+          const authSession = await authenticateViaUi({ browser, config, runId });
+          runtime = {
+            bearerToken: authSession.bearerToken || '',
+            storageStatePath: authSession.storageStatePath || '',
+            refreshToken: '',
+            tempToken: ''
+          };
+          log(runId, '[CODEGEN] ✓ UI auth succeeded');
+          await browser.close().catch(() => {});
+        } catch (err) {
+          log(runId, `[CODEGEN] ⚠ Authentication failed: ${err.message} — continuing without auth`);
+          runtime = { bearerToken: '', storageStatePath: '' };
+        }
+      }
+    } else {
+      runtime = { bearerToken: '', storageStatePath: '' };
+      log(runId, '[CODEGEN] Auth disabled or no credentials — running unauthenticated');
+    }
+
+    // ── Run Crawl-Map-Execute Pipeline ────────────────────────────────────
+    const { summary, results, reportPaths } = await runCrawlMapExecute({
+      suiteDir: SUITES_DIR,
+      config,
+      runId,
+      runtime,
+      onLog: (line) => log(runId, line)
+    });
+
+    // Clear OTP callback after pipeline completes
+    setOtpCallback(null);
+
+    // Find the classified report for this runId
+    const reportUrl = (reportPaths && reportPaths.length > 0) 
+      ? `/reports/${require('path').basename(reportPaths[0])}` 
+      : reportForRun(runId);
     if (reportUrl) log(runId, `[CODEGEN] 📄 Report: ${reportUrl}`);
     log(runId, `[CODEGEN] ══════════════════════════════════════════════`);
-    log(runId, `[CODEGEN] COMPLETE — exit ${exitCode}`);
+    log(runId, `[CODEGEN] COMPLETE — ${summary.passed} passed, ${summary.failed} failed`);
     log(runId, `[CODEGEN] ══════════════════════════════════════════════`);
 
-    completions[runId] = { exitCode, report_url: reportUrl, runId };
+    completions[runId] = {
+      exitCode: summary.failed > 0 ? 1 : 0,
+      report_url: reportUrl,
+      runId,
+      summary
+    };
   } catch (err) {
+    const { setOtpCallback } = require('./src/utils/otpPrompt');
+    setOtpCallback(null);
     log(runId, `[CODEGEN] Fatal error: ${err.message}`);
     completions[runId] = { exitCode: 1, report_url: null, runId };
   }
@@ -685,7 +838,7 @@ app.post('/api/v1/run-xlsx-suite', async (req, res) => {
     log(runId, `[PIPELINE] Fatal error: ${err.message}`);
   }
 
-  const reportUrl = latestHtmlReport('imported-suite-report-');
+  const reportUrl = reportForRun(runId);
   log(runId, '\n[PIPELINE] ══════════════════════════════════════════════');
   log(runId, `[PIPELINE] ALL STEPS COMPLETE`);
   log(runId, `[PIPELINE]   Discovery   : exit ${steps.discovery}`);
@@ -707,30 +860,7 @@ app.post('/api/v1/run-xlsx-suite', async (req, res) => {
   };
 });
 
-// ── QUICK CRAWL (no XLSX) ─────────────────────────────────────────────────────
-app.post('/api/v1/run-quick', async (req, res) => {
-  const runId   = Date.now().toString();
-  const payload = req.body || {};
-  logStore[runId] = [];
 
-  if (!payload.target_url) return res.status(400).json({ error: 'target_url is required', runId });
-
-  let cfgPath;
-  try { cfgPath = buildConfig(payload, runId); }
-  catch (err) { return res.status(500).json({ error: err.message, runId }); }
-
-  res.json({ runId, status: 'started', poll_url: `/api/v1/status/${runId}`, message: 'Quick test started.' });
-
-  const { exitCode } = await runAgent(
-    path.resolve(__dirname, 'src', 'agent-enhanced.js'),
-    ['--config', cfgPath],
-    runId
-  );
-
-  const reportUrl = latestHtmlReport();  // quick crawl has no fixed prefix
-  if (reportUrl) log(runId, `[SERVER] Report: ${reportUrl}`);
-  completions[runId] = { exitCode, report_url: reportUrl, runId };
-});
 
 // ── SCREENSHOT METADATA API ───────────────────────────────────────────────────
 app.get('/api/v1/screenshots/:runId', (req, res) => {

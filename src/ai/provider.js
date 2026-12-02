@@ -24,10 +24,16 @@ function createProvider(aiConfig) {
   const baseUrl = (aiConfig?.baseUrl || DEFAULT_OLLAMA_URL).replace(/\/$/, '');
   const timeout = aiConfig?.timeout || DEFAULT_TIMEOUT;
 
+  // ─── Provider "none" — explicit no-op (graceful degradation) ────────────
+  if (provider === 'none') {
+    info('[AI] Provider set to "none" — AI disabled');
+    return createNoopProvider('none');
+  }
+
   // ─── Gemini (Google AI) ─────────────────────────────────────────────────
   if (provider === 'gemini') {
     const apiKey = process.env.GEMINI_API_KEY || aiConfig?.apiKey || '';
-    const geminiModel = model || 'gemini-2.0-flash';
+    const geminiModel = model || 'gemini-2.5-flash';
 
     if (!apiKey) {
       info('[AI] ⚠ GEMINI_API_KEY not set — falling back to algorithmic');
@@ -116,7 +122,7 @@ function createProvider(aiConfig) {
               model: openrouterModel,
               messages: [{ role: 'user', content: prompt }],
               temperature: options.temperature ?? 0.2,
-              max_tokens: options.maxTokens || 2048,
+              max_tokens: options.maxTokens || 4096,
               response_format: options.format === 'json' ? { type: 'json_object' } : undefined
             }),
             signal: controller.signal
@@ -139,6 +145,179 @@ function createProvider(aiConfig) {
             return { text: '', provider: 'openrouter', success: false, error: 'Timeout exceeded' };
           }
           return { text: '', provider: 'openrouter', success: false, error: err.message };
+        }
+      }
+    };
+  }
+
+  // ─── NVIDIA NIM (OpenAI-compatible — Qwen, Llama, etc.) ─────────────────
+  if (provider === 'nvidia') {
+    const apiKey = process.env.NVIDIA_API_KEY || aiConfig?.apiKey || '';
+    const nvidiaModel = model || process.env.NVIDIA_MODEL || 'qwen/qwen3.5-122b-a10b';
+
+    if (!apiKey) {
+      info('[AI] ⚠ NVIDIA_API_KEY not set — falling back to algorithmic');
+      return createNoopProvider(provider);
+    }
+
+    return {
+      provider: 'nvidia',
+      model: nvidiaModel,
+      baseUrl: 'https://integrate.api.nvidia.com/v1',
+
+      async complete(prompt, options = {}) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeout);
+
+        try {
+          const resp = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${apiKey}`
+            },
+            body: JSON.stringify({
+              model: nvidiaModel,
+              messages: [{ role: 'user', content: prompt }],
+              temperature: options.temperature ?? 0.2,
+              max_tokens: options.maxTokens || 4096,
+              top_p: 0.95
+            }),
+            signal: controller.signal
+          });
+
+          clearTimeout(timer);
+
+          if (!resp.ok) {
+            const errText = await resp.text().catch(() => '');
+            return { text: '', provider: 'nvidia', success: false, error: `HTTP ${resp.status}: ${errText.substring(0, 200)}` };
+          }
+
+          const data = await resp.json();
+          const text = data.choices?.[0]?.message?.content?.trim() || '';
+
+          return { text, provider: 'nvidia', success: !!text, model: nvidiaModel };
+        } catch (err) {
+          clearTimeout(timer);
+          if (err.name === 'AbortError') {
+            return { text: '', provider: 'nvidia', success: false, error: 'Timeout exceeded' };
+          }
+          return { text: '', provider: 'nvidia', success: false, error: err.message };
+        }
+      }
+    };
+  }
+
+  // ─── Zenmux AI (OpenAI-compatible — access to GLM, Step, Qwen, etc.) ────
+  if (provider === 'zenmux') {
+    const apiKey = process.env.ZENMUX_API_KEY || aiConfig?.apiKey || '';
+    const zenmuxModel = model || process.env.ZENMUX_MODEL || 'stepfun/step-3.7-flash-free';
+    const zenmuxBaseUrl = process.env.ZENMUX_BASE_URL || 'https://zenmux.ai/api/v1';
+
+    if (!apiKey) {
+      info('[AI] ⚠ ZENMUX_API_KEY not set — falling back to algorithmic');
+      return createNoopProvider(provider);
+    }
+
+    return {
+      provider: 'zenmux',
+      model: zenmuxModel,
+      baseUrl: zenmuxBaseUrl,
+
+      async complete(prompt, options = {}) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeout);
+
+        try {
+          const resp = await fetch(`${zenmuxBaseUrl}/chat/completions`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${apiKey}`
+            },
+            body: JSON.stringify({
+              model: zenmuxModel,
+              messages: [{ role: 'user', content: prompt }],
+              temperature: options.temperature ?? 0.2,
+              max_tokens: options.maxTokens || 4096
+            }),
+            signal: controller.signal
+          });
+
+          clearTimeout(timer);
+
+          if (!resp.ok) {
+            const errText = await resp.text().catch(() => '');
+            return { text: '', provider: 'zenmux', success: false, error: `HTTP ${resp.status}: ${errText.substring(0, 200)}` };
+          }
+
+          const data = await resp.json();
+          const text = data.choices?.[0]?.message?.content?.trim() || '';
+
+          return { text, provider: 'zenmux', success: !!text, model: zenmuxModel };
+        } catch (err) {
+          clearTimeout(timer);
+          if (err.name === 'AbortError') {
+            return { text: '', provider: 'zenmux', success: false, error: 'Timeout exceeded' };
+          }
+          return { text: '', provider: 'zenmux', success: false, error: err.message };
+        }
+      }
+    };
+  }
+
+  // ─── HuggingFace Inference API ────────────────────────────────────────────
+  if (provider === 'huggingface') {
+    const apiKey = process.env.HF_API_TOKEN || aiConfig?.apiKey || '';
+    const hfModel = model || process.env.HF_MODEL || 'Qwen/Qwen2.5-7B-Instruct';
+
+    if (!apiKey) {
+      info('[AI] ⚠ HF_API_TOKEN not set — falling back to algorithmic');
+      return createNoopProvider(provider);
+    }
+
+    return {
+      provider: 'huggingface',
+      model: hfModel,
+      baseUrl: 'https://router.huggingface.co/together/v1',
+
+      async complete(prompt, options = {}) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeout);
+
+        try {
+          const resp = await fetch('https://router.huggingface.co/together/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${apiKey}`
+            },
+            body: JSON.stringify({
+              model: hfModel,
+              messages: [{ role: 'user', content: prompt }],
+              temperature: options.temperature ?? 0.2,
+              max_tokens: options.maxTokens || 2048
+            }),
+            signal: controller.signal
+          });
+
+          clearTimeout(timer);
+
+          if (!resp.ok) {
+            const errText = await resp.text().catch(() => '');
+            return { text: '', provider: 'huggingface', success: false, error: `HTTP ${resp.status}: ${errText.substring(0, 200)}` };
+          }
+
+          const data = await resp.json();
+          const text = data.choices?.[0]?.message?.content?.trim() || '';
+
+          return { text, provider: 'huggingface', success: !!text, model: hfModel };
+        } catch (err) {
+          clearTimeout(timer);
+          if (err.name === 'AbortError') {
+            return { text: '', provider: 'huggingface', success: false, error: 'Timeout exceeded' };
+          }
+          return { text: '', provider: 'huggingface', success: false, error: err.message };
         }
       }
     };

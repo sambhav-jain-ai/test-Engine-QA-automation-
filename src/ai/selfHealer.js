@@ -108,12 +108,14 @@ async function heal400({ sub, testCase, config, bearerToken, aiLayer, body, log 
 
   // If AI is available, ask it for a better body
   if (aiLayer?.enabled) {
-    const aiBody = await aiLayer.generateBody(
-      { ...testCase, testData: `Fix these validation errors: ${JSON.stringify(errors)}` },
-      sub.method,
-      { rawPath: sub.endpoint },
-      {}
-    );
+    const aiBody = await aiLayer.generateBody({
+      endpoint: sub.endpoint,
+      title: testCase.title || testCase.Title || '',
+      method: sub.method,
+      responseChain: {},
+      classification: null,
+      testData: `Fix these validation errors: ${JSON.stringify(errors)}`
+    });
     if (aiBody) correctedBody = aiBody;
   }
 

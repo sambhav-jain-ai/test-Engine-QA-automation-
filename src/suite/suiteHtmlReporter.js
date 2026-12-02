@@ -49,7 +49,7 @@ function renderShotEntry(label, entry, reportsDir) {
 function writeHtmlSuiteReport({ runId, suiteDir, config, summary, results }) {
   const reportsDir = path.resolve(process.cwd(), 'reports');
   fs.mkdirSync(reportsDir, { recursive: true });
-  const htmlPath = path.join(reportsDir, `imported-suite-report-${runId}.html`);
+  const htmlPath = path.join(reportsDir, `report-${runId}.html`);
 
   const moduleMap = new Map();
   for (const row of results) {

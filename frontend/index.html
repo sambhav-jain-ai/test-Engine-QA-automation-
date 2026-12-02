@@ -53,6 +53,10 @@
     <div class="flex items-center gap-md">
         <span class="material-symbols-outlined p-2 rounded-full hover:bg-surface-container cursor-pointer">menu</span>
         <h1 class="font-headline-md font-bold">TestEngine</h1>
+        <a href="/how-to-use.html" class="ml-4 flex items-center gap-1 px-3 py-1 rounded-full bg-blue-50 text-blue-700 text-[11px] font-semibold hover:bg-blue-100 transition-colors no-underline border border-blue-200">
+            <span class="material-symbols-outlined" style="font-size:14px">help</span>
+            How to Use
+        </a>
     </div>
     <!-- Server status pill — auto-updates every 5s -->
     <div class="flex items-center gap-2 px-3 py-1 bg-surface-container rounded-full text-[11px] font-label-md text-outline">
@@ -65,16 +69,16 @@
 
     <!-- ── Target URL ── -->
     <section class="space-y-xs">
-        <div class="flex items-center justify-between">
-            <label class="font-label-md text-label-md text-on-surface-variant uppercase tracking-wider" for="target-url">Target Environment URL</label>
-            <button id="toggle-dual-url" class="text-secondary text-[11px] font-label-md flex items-center gap-1 hover:underline">
-                <span class="material-symbols-outlined text-[15px]">add_circle</span>Add backend API URL
-            </button>
-        </div>
+        <label class="font-label-md text-label-md text-on-surface-variant uppercase tracking-wider" for="target-url">Target Environment URL</label>
         <div id="url-inputs-container" class="space-y-sm">
             <div class="flex gap-2 p-2 bg-surface-container-lowest border border-outline-variant rounded-xl focus-within:ring-2 focus-within:ring-secondary">
                 <span class="material-symbols-outlined text-outline self-center pl-2">link</span>
-                <input id="target-url" type="url" placeholder="http://your-app.example.com/admin"
+                <input id="target-url" type="url" placeholder="http://your-app.example.com (frontend)"
+                       class="flex-grow bg-transparent border-none focus:ring-0 font-code-sm text-code-sm placeholder:text-outline-variant"/>
+            </div>
+            <div class="flex gap-2 p-2 bg-surface-container-lowest border border-outline-variant rounded-xl focus-within:ring-2 focus-within:ring-secondary">
+                <span class="material-symbols-outlined text-outline self-center pl-2">api</span>
+                <input id="backend-api-url" type="url" placeholder="http://your-api.example.com/api (backend — required if different from target)"
                        class="flex-grow bg-transparent border-none focus:ring-0 font-code-sm text-code-sm placeholder:text-outline-variant"/>
             </div>
         </div>
@@ -127,6 +131,135 @@
             </div>
         </div>
 
+        <!-- Template Download & Guidelines -->
+        <div class="bg-primary-container/30 border border-primary/20 rounded-lg p-3 space-y-2">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <span class="material-symbols-outlined text-primary text-[18px]">description</span>
+                    <span class="font-label-md text-on-surface">Need the right format?</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button onclick="document.getElementById('template-preview-modal').classList.remove('hidden')" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-surface-container text-on-surface text-[11px] font-label-md hover:bg-surface-container-high transition-colors border border-outline-variant">
+                        <span class="material-symbols-outlined text-[14px]">visibility</span>
+                        Preview Template
+                    </button>
+                    <a href="/test-case-template.xlsx" download class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-primary text-on-primary text-[11px] font-label-md hover:bg-primary/90 transition-colors no-underline">
+                        <span class="material-symbols-outlined text-[14px]">download</span>
+                        Download Template
+                    </a>
+                </div>
+            </div>
+            <details class="text-[10px] text-on-surface-variant">
+                <summary class="cursor-pointer font-label-md text-[11px] text-primary hover:underline">View formatting guidelines</summary>
+                <div class="mt-2 space-y-1.5 pl-2 border-l-2 border-primary/20">
+                    <p><strong>Steps format:</strong> Numbered, one action per line</p>
+                    <p>• <code class="bg-surface-container px-1 rounded">Navigate to /path</code> — opens a page</p>
+                    <p>• <code class="bg-surface-container px-1 rounded">Click [button text]</code> — clicks exact visible text</p>
+                    <p>• <code class="bg-surface-container px-1 rounded">Fill [value] in [placeholder]</code> — types into an input</p>
+                    <p>• <code class="bg-surface-container px-1 rounded">Upload a [JPG/PDF/large PDF] file</code> — uploads file</p>
+                    <p>• <code class="bg-surface-container px-1 rounded">Select [option] from [dropdown]</code> — picks dropdown value</p>
+                    <p class="mt-1"><strong>Expected Result:</strong> Use exact error/success text from the site, or describe semantically (AI will match).</p>
+                    <p><strong>Tip:</strong> Inspect the page to get exact button text and input placeholders for best results.</p>
+                </div>
+            </details>
+        </div>
+
+        <!-- Warning Label -->
+        <div class="flex items-start gap-2 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">
+            <span class="material-symbols-outlined text-amber-600 text-[20px] mt-0.5 shrink-0">warning</span>
+            <p class="text-[11px] text-amber-900 leading-tight">
+                <strong>Important:</strong> Your XLSX/CSV must follow the template blueprint. Steps must use exact button text, input placeholders, and one action per line. Files that don't follow this format will produce unreliable test results.
+            </p>
+        </div>
+
+        <!-- Template Preview Modal -->
+        <div id="template-preview-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onclick="if(event.target===this)this.classList.add('hidden')">
+            <div class="bg-white rounded-xl shadow-2xl w-[90vw] max-w-4xl max-h-[80vh] overflow-hidden flex flex-col">
+                <div class="flex items-center justify-between px-5 py-3 border-b bg-gray-50">
+                    <h3 class="font-bold text-gray-800 text-lg">Template Preview — Required Format</h3>
+                    <button onclick="document.getElementById('template-preview-modal').classList.add('hidden')" class="text-gray-500 hover:text-gray-800 p-1">
+                        <span class="material-symbols-outlined">close</span>
+                    </button>
+                </div>
+                <div class="overflow-auto p-5 flex-1">
+                    <table class="w-full text-[11px] border-collapse">
+                        <thead>
+                            <tr class="bg-blue-50 text-left">
+                                <th class="border px-2 py-1.5 font-semibold text-blue-900">ID</th>
+                                <th class="border px-2 py-1.5 font-semibold text-blue-900">Module</th>
+                                <th class="border px-2 py-1.5 font-semibold text-blue-900">Title</th>
+                                <th class="border px-2 py-1.5 font-semibold text-blue-900">Steps</th>
+                                <th class="border px-2 py-1.5 font-semibold text-blue-900">Test Data</th>
+                                <th class="border px-2 py-1.5 font-semibold text-blue-900">Expected Result</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="border px-2 py-1.5 font-mono text-gray-700">TC-001</td>
+                                <td class="border px-2 py-1.5">Login</td>
+                                <td class="border px-2 py-1.5">Successful login</td>
+                                <td class="border px-2 py-1.5 whitespace-pre-line text-green-800 bg-green-50">1. Navigate to /login
+2. Fill test@email.com in Email
+3. Fill Pass123! in Password
+4. Click Sign In</td>
+                                <td class="border px-2 py-1.5 text-gray-600">Email: test@email.com</td>
+                                <td class="border px-2 py-1.5 text-purple-800 bg-purple-50">Welcome to your dashboard</td>
+                            </tr>
+                            <tr class="bg-gray-50">
+                                <td class="border px-2 py-1.5 font-mono text-gray-700">TC-002</td>
+                                <td class="border px-2 py-1.5">Login</td>
+                                <td class="border px-2 py-1.5">Empty email validation</td>
+                                <td class="border px-2 py-1.5 whitespace-pre-line text-green-800 bg-green-50">1. Navigate to /login
+2. Click Sign In</td>
+                                <td class="border px-2 py-1.5 text-gray-600">Email: empty</td>
+                                <td class="border px-2 py-1.5 text-purple-800 bg-purple-50">Please enter your email</td>
+                            </tr>
+                            <tr>
+                                <td class="border px-2 py-1.5 font-mono text-gray-700">TC-003</td>
+                                <td class="border px-2 py-1.5">Registration</td>
+                                <td class="border px-2 py-1.5">Upload wrong file type</td>
+                                <td class="border px-2 py-1.5 whitespace-pre-line text-green-800 bg-green-50">1. Navigate to /register
+2. Click Exporter
+3. Upload a JPG file</td>
+                                <td class="border px-2 py-1.5 text-gray-600">File: image.jpg</td>
+                                <td class="border px-2 py-1.5 text-purple-800 bg-purple-50">Please upload a PDF file</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <div class="mt-4 grid grid-cols-2 gap-4 text-[11px]">
+                        <div class="bg-green-50 border border-green-200 rounded-lg p-3">
+                            <h4 class="font-bold text-green-800 mb-1">✓ DO — Steps that work</h4>
+                            <ul class="space-y-0.5 text-green-900">
+                                <li><code>Click Sign In</code> — exact button text</li>
+                                <li><code>Fill john@test.com in Email</code> — value + placeholder</li>
+                                <li><code>Navigate to /login</code> — URL path</li>
+                                <li><code>Upload a JPG file</code> — file type specified</li>
+                                <li><code>Select India from Country</code> — option + dropdown</li>
+                            </ul>
+                        </div>
+                        <div class="bg-red-50 border border-red-200 rounded-lg p-3">
+                            <h4 class="font-bold text-red-800 mb-1">✗ DON'T — Steps that fail</h4>
+                            <ul class="space-y-0.5 text-red-900">
+                                <li><code>Click on the Sign Up button</code> — too verbose</li>
+                                <li><code>Enter valid email</code> — no actual value</li>
+                                <li><code>Complete the registration</code> — too abstract</li>
+                                <li><code>Upload document</code> — no file type</li>
+                                <li><code>Fill in all required fields</code> — multiple actions</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+                <div class="border-t px-5 py-3 bg-gray-50 flex justify-between items-center">
+                    <p class="text-[10px] text-gray-500">Open the downloaded template for full examples with all columns</p>
+                    <a href="/test-case-template.xlsx" download class="inline-flex items-center gap-1 px-4 py-2 rounded-md bg-blue-600 text-white text-[12px] font-medium hover:bg-blue-700 transition-colors no-underline">
+                        <span class="material-symbols-outlined text-[16px]">download</span>
+                        Download XLSX Template
+                    </a>
+                </div>
+            </div>
+        </div>
+
         <!-- Hidden real file input -->
         <input id="suite-file-input" type="file" accept=".xlsx,.xls,.csv" class="hidden"/>
 
@@ -145,6 +278,12 @@
 
         <!-- Upload status -->
         <div id="upload-status" class="hidden text-[11px] font-label-md px-3 py-2 rounded-lg bg-surface-container"></div>
+
+        <!-- Remove file button (shown after successful upload) -->
+        <button id="remove-file-btn" class="hidden w-full py-2 rounded-lg bg-error/10 text-error font-label-md hover:bg-error/20 transition-colors flex items-center justify-center gap-1">
+            <span class="material-symbols-outlined text-[16px]">delete</span>
+            Remove Uploaded File
+        </button>
     </section>
 
     <!-- ── Pipeline Steps Indicator ── -->
@@ -174,12 +313,53 @@
     </div>
 
     <!-- ── Run Button ── -->
+    <!-- ── Screenshot Toggle ── -->
+    <section class="mb-md">
+        <div class="flex items-center justify-between p-3 bg-surface-container-lowest border border-outline-variant rounded-xl">
+            <div class="flex items-center gap-2">
+                <span class="material-symbols-outlined text-[18px] text-outline">screenshot_monitor</span>
+                <div>
+                    <span class="font-label-md text-[12px] font-bold">Capture Screenshots</span>
+                    <p id="screenshot-warning" class="text-[10px] text-amber-600 mt-0.5 hidden">
+                        ⚠ Adds ~10s per test case. For 500 tests ≈ +80 min extra.
+                    </p>
+                </div>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer">
+                <input type="checkbox" id="screenshot-toggle" class="sr-only peer"/>
+                <div class="w-9 h-5 bg-outline-variant/40 peer-focus:ring-2 peer-focus:ring-secondary/30 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-secondary"></div>
+            </label>
+        </div>
+    </section>
+
+    <!-- ── AI Batch Size ── -->
+    <section class="mb-md">
+        <div class="flex items-center justify-between p-3 bg-surface-container-lowest border border-outline-variant rounded-xl">
+            <div class="flex items-center gap-2">
+                <span class="material-symbols-outlined text-[18px] text-outline">psychology</span>
+                <div>
+                    <span class="font-label-md text-[12px] font-bold">AI Batch Size</span>
+                    <p class="text-[10px] text-outline mt-0.5">Controls how many test cases AI processes per request</p>
+                </div>
+            </div>
+            <select id="ai-batch-size"
+                    class="px-3 py-1.5 bg-surface border border-outline-variant rounded-lg text-[12px] font-label-md focus:ring-2 focus:ring-secondary/30 focus:border-secondary outline-none cursor-pointer">
+                <option value="25">Small (0–25)</option>
+                <option value="55" selected>Medium (25–60)</option>
+                <option value="100">Large (60–120)</option>
+                <option value="150">XL (120–200)</option>
+                <option value="200">Max (200+)</option>
+            </select>
+        </div>
+    </section>
+
+    <!-- ── Run Button ── -->
     <section>
         <button id="run-unified-btn"
                 class="w-full relative overflow-hidden rounded-2xl py-5 transition-all hover:shadow-lg active:scale-[0.98] group"
-                style="background:linear-gradient(135deg,#0058be,#7c3aed,#009668)">
+                style="background:#f5e6c8">
             <div class="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity"></div>
-            <div class="relative z-10 flex items-center justify-center gap-md text-white">
+            <div class="relative z-10 flex items-center justify-center gap-md text-[#4a3728]">
                 <span class="material-symbols-outlined text-3xl" style="font-variation-settings:'FILL' 1">rocket_launch</span>
                 <div class="text-left">
                     <div class="font-headline-md font-bold">Start Test</div>
@@ -194,9 +374,16 @@
         <div class="bg-surface-container-lowest border border-outline-variant rounded-xl p-lg">
             <div class="flex items-center justify-between mb-md">
                 <h3 class="font-headline-md">Live Agent Console</h3>
-                <div id="console-badge" class="px-3 py-1 bg-secondary-container/10 text-secondary rounded-full flex items-center gap-1">
-                    <span class="material-symbols-outlined text-[14px] animate-spin">sync</span>
-                    <span class="font-label-md text-[10px] uppercase">Running</span>
+                <div class="flex items-center gap-2">
+                    <button id="stop-run-btn" class="hidden px-3 py-1 bg-error/10 text-error rounded-full flex items-center gap-1 font-label-md text-[10px] uppercase hover:bg-error/20 transition-colors"
+                            onclick="stopRun()">
+                        <span class="material-symbols-outlined text-[14px]">stop_circle</span>
+                        Stop
+                    </button>
+                    <div id="console-badge" class="px-3 py-1 bg-secondary-container/10 text-secondary rounded-full flex items-center gap-1">
+                        <span class="material-symbols-outlined text-[14px] animate-spin">sync</span>
+                        <span class="font-label-md text-[10px] uppercase">Running</span>
+                    </div>
                 </div>
             </div>
             <div class="bg-primary-container rounded-xl p-4 max-h-96 overflow-y-auto terminal-scroll">
@@ -241,26 +428,6 @@
         </div>
     </section>
 
-    <!-- ── Recent Report Panel ── -->
-    <section class="bg-surface-container-lowest border border-outline-variant rounded-xl p-lg">
-        <div class="flex items-center justify-between mb-md">
-            <h3 class="font-headline-md">Recent Report</h3>
-            <span class="material-symbols-outlined text-on-tertiary-container">check_circle</span>
-        </div>
-        <p id="report-name" class="font-body-md font-bold text-on-surface">No report yet — run a test to generate one.</p>
-        <p id="report-date" class="text-[10px] text-outline mt-1"></p>
-        <div class="flex gap-2 mt-md">
-            <a id="report-view-btn" href="#" target="_blank"
-               class="flex-1 flex items-center justify-center gap-1 border border-outline-variant py-2 rounded-lg font-label-md hover:bg-surface transition-colors text-[12px]">
-                <span class="material-symbols-outlined text-[15px]">visibility</span> View
-            </a>
-            <a href="history.html"
-               class="flex-1 flex items-center justify-center gap-1 border border-outline-variant py-2 rounded-lg font-label-md hover:bg-surface transition-colors text-[12px]">
-                <span class="material-symbols-outlined text-[15px]">history</span> All Reports
-            </a>
-        </div>
-    </section>
-
     <!-- ── OTP Input Modal (shown when server requests OTP) ── -->
     <div id="otp-modal" class="hidden fixed inset-0 z-[100] flex items-center justify-center bg-black/50 backdrop-blur-sm">
         <div class="bg-surface-container-lowest border border-outline-variant rounded-2xl p-lg w-full max-w-sm shadow-2xl animate-[fadeIn_0.2s_ease-out]">
@@ -293,21 +460,6 @@
         </div>
     </div>
 
-    <!-- ── Stats ── -->
-    <section class="grid grid-cols-3 gap-md pb-lg">
-        <div class="bg-surface-container-low p-md rounded-xl border border-outline-variant/30 text-center">
-            <p class="font-label-md text-outline uppercase text-[10px]">Server Port</p>
-            <p class="font-headline-md text-secondary">8000</p>
-        </div>
-        <div class="bg-surface-container-low p-md rounded-xl border border-outline-variant/30 text-center">
-            <p class="font-label-md text-outline uppercase text-[10px]">Reports</p>
-            <p class="font-headline-md text-secondary" id="stat-reports">—</p>
-        </div>
-        <div class="bg-surface-container-low p-md rounded-xl border border-outline-variant/30 text-center">
-            <p class="font-label-md text-outline uppercase text-[10px]">Engine</p>
-            <p class="font-headline-md text-on-tertiary-container" style="font-size:14px">Playwright</p>
-        </div>
-    </section>
 
 </main>
 
@@ -321,14 +473,6 @@
         <span class="material-symbols-outlined">history</span>
         <span class="font-label-md text-[10px]">History</span>
     </a>
-    <a href="#" class="flex flex-col items-center text-on-surface-variant hover:text-secondary px-3 py-1">
-        <span class="material-symbols-outlined">terminal</span>
-        <span class="font-label-md text-[10px]">Logs</span>
-    </a>
-    <a href="#" class="flex flex-col items-center text-on-surface-variant hover:text-secondary px-3 py-1">
-        <span class="material-symbols-outlined">settings</span>
-        <span class="font-label-md text-[10px]">Settings</span>
-    </a>
 </nav>
 
 <!-- Inline server status poller -->
@@ -336,33 +480,17 @@
 (async function pingLoop() {
     const dot = document.getElementById('status-dot');
     const lbl = document.getElementById('status-label');
-    const cnt = document.getElementById('stat-reports');
     try {
-        const r = await fetch('http://127.0.0.1:8000/health', { signal: AbortSignal.timeout(2500) });
+        const r = await fetch(window.location.origin + '/health', { signal: AbortSignal.timeout(2500) });
         if (r.ok) {
             dot.className = 'w-2 h-2 rounded-full bg-on-tertiary-container';
             lbl.textContent = 'Server Online';
-            // Update report count
-            try {
-                const reps = await fetch('http://127.0.0.1:8000/api/v1/reports').then(x => x.json());
-                if (cnt) cnt.textContent = reps.reports.filter(f => f.filename.endsWith('.html')).length;
-                // Show most recent report
-                if (reps.reports.length) {
-                    const latest = reps.reports[0];
-                    const n = document.getElementById('report-name');
-                    const d = document.getElementById('report-date');
-                    const v = document.getElementById('report-view-btn');
-                    if (n) n.textContent = latest.filename;
-                    if (d) d.textContent = new Date(latest.modified).toLocaleString();
-                    if (v) v.href = 'http://127.0.0.1:8000' + latest.url;
-                }
-            } catch {}
             setTimeout(pingLoop, 8000);
             return;
         }
     } catch {}
     dot.className = 'w-2 h-2 rounded-full bg-error';
-    lbl.textContent = 'Server Offline — run: cd backend && npm start';
+    lbl.textContent = 'Server Offline — run: npm start';
     setTimeout(pingLoop, 5000);
 })();
 </script>

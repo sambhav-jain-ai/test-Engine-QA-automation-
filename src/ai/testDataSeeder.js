@@ -147,12 +147,16 @@ async function seedTestData({ config, bearerToken, fixtures, aiLayer, onLog }) {
 
     // Use AI to generate a better payload if available
     if (aiLayer?.enabled && !payload) {
-      const aiPayload = await aiLayer.generateBody(
-        { id: 'SEED', title: `Create test ${def.entityType}`, steps: 'Create resource', expectedResult: 'Resource created', testData: '' },
-        'POST',
-        { rawPath: def.createPath },
-        {}
-      );
+      const aiPayload = await aiLayer.generateBody({
+        endpoint: def.createPath,
+        title: `Create test ${def.entityType}`,
+        method: 'POST',
+        responseChain: {},
+        classification: 'positive',
+        testData: '',
+        steps: 'Create resource',
+        expectedResult: 'Resource created'
+      });
       if (aiPayload) payload = aiPayload;
     }
 

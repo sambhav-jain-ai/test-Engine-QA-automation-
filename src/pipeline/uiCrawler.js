@@ -47,6 +47,23 @@ async function crawlUi({ browser, config, runtime, runId, onLog }) {
   }
 
   const context = await browser.newContext(contextOptions);
+
+  // Inject Authorization header into API requests so the SPA authenticates
+  if (runtime?.bearerToken) {
+    await context.route('**/*', async (route) => {
+      const request = route.request();
+      const headers = await request.allHeaders();
+      const url = request.url();
+      const isApiRequest = url.includes('/api/') || url.includes('/rest/') ||
+        request.resourceType() === 'fetch' || request.resourceType() === 'xhr';
+      if (isApiRequest && !headers['authorization']) {
+        await route.continue({ headers: { ...headers, 'authorization': `Bearer ${runtime.bearerToken}` } });
+      } else {
+        await route.continue();
+      }
+    });
+  }
+
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
 
@@ -168,6 +185,18 @@ async function crawlUi({ browser, config, runtime, runId, onLog }) {
     log(`[UI-CRAWL] ⚠ Crawl error: ${err.message}`);
     errors.push({ url: baseUrl, error: err.message });
   } finally {
+    // Save the authenticated storage state before closing — this lets the
+    // screenshot capturer in Phase 2 reuse the authenticated browser session
+    try {
+      const reportsDir = path.resolve(process.cwd(), 'reports');
+      const savedStatePath = path.join(reportsDir, `suite-storage-state-${runId}.json`);
+      await context.storageState({ path: savedStatePath });
+      if (runtime && !runtime.storageStatePath) {
+        runtime.storageStatePath = savedStatePath;
+        log(`[UI-CRAWL] Saved browser storage state for screenshot reuse`);
+      }
+    } catch {}
+
     await page.close().catch(() => {});
     await context.close().catch(() => {});
   }

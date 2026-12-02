@@ -113,15 +113,7 @@
     "engine": "hybrid",
     "startUrl": "http://your-app.example.com/dashboard",
     "apiBaseUrl": "http://your-api.example.com/api",
-    "servicePrefixes": [
-      "/identity",
-      "/core",
-      "/booking",
-      "/payment",
-      "/catalog",
-      "/notification",
-      "/ops"
-    ],
+    "servicePrefixes": [],
     "maxInteractionsPerPage": 6,
     "crawl4ai": {
       "enabled": true,

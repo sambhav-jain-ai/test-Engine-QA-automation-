@@ -5,10 +5,10 @@
  * a structured list of { method, path, resolvedUrl } objects.
  *
  * Handles:
- *  - Single endpoint:   /api/identity/admin/auth/login
+ *  - Single endpoint:   /api/admin/auth/login
  *  - Multiple (comma or newline separated):
- *      /api/core/admin/riders/{id}/block, /api/core/admin/riders/{id}/unblock
- *  - Path parameters:   /api/core/admin/bookings/{idOrCode}
+ *      /api/admin/users/{id}/block, /api/admin/users/{id}/unblock
+ *  - Path parameters:   /api/admin/resources/{id}
  *    → resolved against config.suites.fixtures or test data
  *  - Infers HTTP method from test case title/steps when not explicit
  */
@@ -44,11 +44,19 @@ const PATH_METHOD_RULES = [
 /**
  * Infer the HTTP method for a single path given test case context.
  * Priority: path rules > explicit text > title/steps heuristics > fallback GET
+ *
+ * When aiLayer is provided and confidence is low (default GET fallthrough or
+ * conflicting keyword hints), the AI layer is consulted for a better inference.
+ *
+ * @param {string} endpointPath - The endpoint path
+ * @param {object} testCase - Test case row data
+ * @param {object} [aiLayer] - Optional AI layer instance (from createAiLayer)
+ * @returns {string|Promise<string>} HTTP method (sync when no aiLayer, async when aiLayer used)
  */
-function inferMethod(endpointPath, testCase) {
+function inferMethod(endpointPath, testCase, aiLayer) {
   const normalizedPath = endpointPath.toLowerCase();
 
-  // 1. Hard path-based rules first (most reliable)
+  // 1. Hard path-based rules first (most reliable) — high confidence
   for (const rule of PATH_METHOD_RULES) {
     if (rule.pattern.test(normalizedPath)) return rule.method;
   }
@@ -61,24 +69,88 @@ function inferMethod(endpointPath, testCase) {
     testCase.expectedResult || testCase['Expected Result'] || ''
   ].join(' ').toLowerCase();
 
+  // Collect all matching hints to detect conflicts
+  const matchedMethods = [];
   for (const hint of METHOD_HINTS) {
-    if (hint.pattern.test(blob)) return hint.method;
+    if (hint.pattern.test(blob)) {
+      matchedMethods.push(hint.method);
+    }
   }
 
-  // 3. Fallback
-  return 'GET';
+  // Determine algorithmic result and confidence
+  let algorithmicMethod;
+  let isLowConfidence = false;
+
+  if (matchedMethods.length === 0) {
+    // No keyword matches at all — fallback GET (low confidence)
+    algorithmicMethod = 'GET';
+    isLowConfidence = true;
+  } else if (matchedMethods.length === 1) {
+    // Single clear match — high confidence
+    algorithmicMethod = matchedMethods[0];
+  } else {
+    // Multiple matches — check for conflicts
+    const uniqueMethods = [...new Set(matchedMethods)];
+    if (uniqueMethods.length > 1) {
+      // Conflicting hints — low confidence, use first match as algorithmic result
+      algorithmicMethod = matchedMethods[0];
+      isLowConfidence = true;
+    } else {
+      // All hints agree — high confidence
+      algorithmicMethod = matchedMethods[0];
+    }
+  }
+
+  // If no AI layer or feature disabled or confidence is high, return synchronously
+  if (!aiLayer || !aiLayer.featureFlags || !aiLayer.featureFlags.methodInference || !isLowConfidence) {
+    return algorithmicMethod;
+  }
+
+  // Low confidence + AI available: return a Promise that consults the AI layer
+  return (async () => {
+    try {
+      const aiMethod = await aiLayer.inferMethod({
+        endpoint: endpointPath,
+        title: testCase.title || testCase.Title || '',
+        steps: testCase.steps || testCase.Steps || '',
+        expectedResult: testCase.expectedResult || testCase['Expected Result'] || '',
+        testData: testCase.testData || testCase['Test Data'] || ''
+      });
+
+      // If AI returns a valid method, use it; otherwise keep algorithmic result
+      if (aiMethod) {
+        return aiMethod;
+      }
+    } catch {
+      // AI call failed — graceful degradation, use algorithmic result
+    }
+    return algorithmicMethod;
+  })();
 }
 
 /**
  * Resolve path parameters like {vehicleId}, {idOrCode}, {id} etc.
  * Uses: responseChain resourceIds > testData > fixtures > defaults.
+ *
+ * When aiLayer is provided and a parameter falls back to "1", the AI layer
+ * is consulted for a better resolution using available fixture and chain IDs.
+ *
+ * @param {string} endpointPath - The endpoint path with {param} placeholders
+ * @param {object} testCase - Test case row data
+ * @param {object} config - Suite config
+ * @param {object} responseChain - Response chain with resourceIds
+ * @param {object} [aiLayer] - Optional AI layer instance (from createAiLayer)
+ * @returns {string|Promise<string>} Resolved path (sync when no AI needed, async when AI consulted)
  */
-function resolvePathParams(endpointPath, testCase, config, responseChain) {
+function resolvePathParams(endpointPath, testCase, config, responseChain, aiLayer) {
   const fixtures = config?.suites?.fixtures || {};
   const testData = parseTestData(testCase.testData || testCase['Test Data'] || '');
   const resourceIds = responseChain?.resourceIds || {};
 
-  return endpointPath.replace(/\{([^}]+)\}/g, (_match, paramName) => {
+  // Track which params resolved to "1" (fallback) for potential AI resolution
+  const fallbackParams = [];
+
+  const resolved = endpointPath.replace(/\{([^}]+)\}/g, (_match, paramName) => {
     const key = paramName.toLowerCase();
 
     // Try testData first (most specific — user explicitly provided it)
@@ -90,7 +162,7 @@ function resolvePathParams(endpointPath, testCase, config, responseChain) {
     // ── Try dynamic resource IDs from response chain ──────────────────────
     // Determine resource type from the path context
     const pathBefore = endpointPath.split(`{${paramName}`)[0].toLowerCase();
-    const pathSegments = pathBefore.split('/').filter(s => s && !/^(api|v\d|admin|core|identity|catalog|ops|notification)$/.test(s));
+    const pathSegments = pathBefore.split('/').filter(s => s && !/^(api|v\d+|admin|public|internal|auth|service)$/.test(s));
     const resourceSegment = pathSegments[pathSegments.length - 1] || '';
 
     // Direct match: if resourceIds has this exact resource type
@@ -117,23 +189,28 @@ function resolvePathParams(endpointPath, testCase, config, responseChain) {
     // Try exact fixture key match
     if (fixtures[paramName]) return fixtures[paramName];
 
-    // For booking {idOrCode} on PATCH/POST — prefer activeBookingId if available
-    if ((key === 'idorcode' || key === 'id') && /booking/i.test(endpointPath)) {
-      const method = inferMethod(endpointPath, testCase);
-      // Try responseChain booking IDs first (captured from earlier GET/list responses)
-      if (resourceIds.bookings) return resourceIds.bookings;
-      if (resourceIds.bookingId) return resourceIds.bookingId;
-      if ((method === 'PATCH' || method === 'POST') && fixtures.activeBookingId) {
-        return fixtures.activeBookingId;
+    // For {idOrCode} or similar composite params — use generic lookup
+    if (key === 'idorcode' || key === 'id') {
+      // Check responseChain for any matching resource IDs based on the path
+      const pathBefore = endpointPath.split(`{${paramName}`)[0].toLowerCase();
+      const pathSegs = pathBefore.split('/').filter(s => s && s.length > 1);
+      const entitySeg = pathSegs[pathSegs.length - 1] || '';
+      const singularEntity = entitySeg.replace(/s$/, '');
+      
+      // Try responseChain
+      if (resourceIds[entitySeg]) return resourceIds[entitySeg];
+      if (resourceIds[singularEntity + 'Id']) return resourceIds[singularEntity + 'Id'];
+      if (resourceIds[singularEntity]) return resourceIds[singularEntity];
+      
+      // Try fixtures
+      if (fixtures[singularEntity + 'Id']) return fixtures[singularEntity + 'Id'];
+      if (fixtures['active' + singularEntity.charAt(0).toUpperCase() + singularEntity.slice(1) + 'Id']) {
+        return fixtures['active' + singularEntity.charAt(0).toUpperCase() + singularEntity.slice(1) + 'Id'];
       }
-      return fixtures.bookingId || fixtures.defaultId || '1';
-    }
-
-    // For {bookingId} specifically - also check responseChain
-    if (key === 'bookingid') {
-      if (resourceIds.bookings) return resourceIds.bookings;
-      if (resourceIds.bookingId) return resourceIds.bookingId;
-      return fixtures.bookingId || fixtures.defaultId || '1';
+      
+      const fallback = fixtures.defaultId || '1';
+      if (fallback === '1') fallbackParams.push(paramName);
+      return fallback;
     }
 
     // Try case-insensitive fixture key match
@@ -146,35 +223,44 @@ function resolvePathParams(endpointPath, testCase, config, responseChain) {
       // Determine entity type from the path preceding the {id}
       const pathBefore = endpointPath.split(`{${paramName}`)[0].toLowerCase();
       
-      // Check responseChain first for real IDs
-      if (/rider/.test(pathBefore) && (resourceIds.riders || resourceIds.riderId)) return resourceIds.riders || resourceIds.riderId || fixtures.riderId || '1';
-      if (/vehicle/.test(pathBefore) && (resourceIds.vehicles || resourceIds.vehicleId)) return resourceIds.vehicles || resourceIds.vehicleId || fixtures.vehicleId || '1';
-      if (/booking/.test(pathBefore) && (resourceIds.bookings || resourceIds.bookingId)) return resourceIds.bookings || resourceIds.bookingId || fixtures.bookingId || '1';
-      if (/role/.test(pathBefore) && (resourceIds.roles || resourceIds.roleId)) return resourceIds.roles || resourceIds.roleId || fixtures.roleId || '1';
-      if (/flag/.test(pathBefore) && (resourceIds.flags || resourceIds.flagId)) return resourceIds.flags || resourceIds.flagId || fixtures.flagId || '1';
-      if (/maintenance/.test(pathBefore) && (resourceIds.maintenance || resourceIds.maintenanceId)) return resourceIds.maintenance || resourceIds.maintenanceId || fixtures.maintenanceId || '1';
-      if (/campaign/.test(pathBefore) && (resourceIds.campaigns || resourceIds.campaignId)) return resourceIds.campaigns || resourceIds.campaignId || fixtures.campaignId || '1';
-      if (/station/.test(pathBefore) && (resourceIds.stations || resourceIds.stationId)) return resourceIds.stations || resourceIds.stationId || fixtures.stationId || '1';
-      if (/hub/.test(pathBefore) && (resourceIds.hubs || resourceIds.hubId)) return resourceIds.hubs || resourceIds.hubId || fixtures.hubId || '1';
-      if (/user/.test(pathBefore) && (resourceIds.users || resourceIds.userId)) return resourceIds.users || resourceIds.userId || fixtures.userId || '1';
-      if (/variant.?color/.test(pathBefore) && (resourceIds['variant-colors'] || resourceIds.variantColorId)) return resourceIds['variant-colors'] || resourceIds.variantColorId || fixtures.variantColorId || '1';
+      // Generic algorithm: extract the entity type from the last meaningful path segment
+      const entitySegments = pathBefore.split('/').filter(s => s && s.length > 1);
+      const entitySegment = entitySegments[entitySegments.length - 1] || '';
+      
+      // Derive singular form (simple: strip trailing 's')
+      const singular = entitySegment.replace(/s$/, '');
+      const entityIdKey = singular + 'Id';
+      
+      // 1. Check responseChain resourceIds for this entity
+      if (resourceIds[entitySegment]) return resourceIds[entitySegment];
+      if (resourceIds[entityIdKey]) return resourceIds[entityIdKey];
+      if (resourceIds[singular]) return resourceIds[singular];
+      // Plural variant
+      if (resourceIds[entitySegment + 's']) return resourceIds[entitySegment + 's'];
+      
+      // 2. Check fixtures for this entity
+      if (fixtures[entityIdKey]) return fixtures[entityIdKey];
+      if (fixtures[entitySegment + 'Id']) return fixtures[entitySegment + 'Id'];
+      if (fixtures[singular + 'Id']) return fixtures[singular + 'Id'];
+      
+      // 3. Fuzzy match: check any resourceId key that contains the entity name
+      for (const [resType, resId] of Object.entries(resourceIds)) {
+        if (resType.toLowerCase().includes(singular) || singular.includes(resType.replace(/s$/, '').toLowerCase())) {
+          return resId;
+        }
+      }
+      
+      // 4. Fuzzy fixture match
+      const fixtureMatch = Object.keys(fixtures).find(k => k.toLowerCase().includes(singular));
+      if (fixtureMatch) return fixtures[fixtureMatch];
 
-      // Fallback to fixtures
-      if (/rider/.test(pathBefore)) return fixtures.riderId || '1';
-      if (/vehicle/.test(pathBefore)) return fixtures.vehicleId || '1';
-      if (/booking/.test(pathBefore)) return fixtures.bookingId || '1';
-      if (/role/.test(pathBefore)) return fixtures.roleId || '1';
-      if (/flag/.test(pathBefore)) return fixtures.flagId || '1';
-      if (/maintenance/.test(pathBefore)) return fixtures.maintenanceId || '1';
-      if (/campaign/.test(pathBefore)) return fixtures.campaignId || '1';
-      if (/station/.test(pathBefore)) return fixtures.stationId || '1';
-      if (/hub/.test(pathBefore)) return fixtures.hubId || '1';
-      if (/user/.test(pathBefore)) return fixtures.userId || '1';
-      if (/variant.?color/.test(pathBefore)) return fixtures.variantColorId || '1';
-      return fixtures.defaultId || '1';
+      // 5. Fall back to defaultId or "1" — AI will handle via resolvePathParam()
+      const defaultVal = fixtures.defaultId || '1';
+      if (defaultVal === '1') fallbackParams.push(paramName);
+      return defaultVal;
     }
 
-    // Try fuzzy match: bookingId → fixtures.bookingId
+    // Try fuzzy match: entityId → fixtures.entityId
     const fk = fixtureKeys.find(k => k.toLowerCase().includes(key.replace('id', '')));
     if (fk) return fixtures[fk];
 
@@ -182,12 +268,53 @@ function resolvePathParams(endpointPath, testCase, config, responseChain) {
     if (/id$/.test(key)) {
       // Only use defaultId if it's from the same service domain
       // Don't use a booking UUID for variantColorId, etc.
-      return fixtures[`${singularKey}Id`] || fixtures[key] || fixtures.defaultId || '1';
+      const val = fixtures[`${singularKey}Id`] || fixtures[key] || fixtures.defaultId || '1';
+      if (val === '1') fallbackParams.push(paramName);
+      return val;
     }
-    if (key === 'idorcode') return fixtures.bookingId || '1';
+    if (key === 'idorcode') {
+      const val = fixtures.defaultId || '1';
+      if (val === '1') fallbackParams.push(paramName);
+      return val;
+    }
 
-    return fixtures[key] || '1';
+    const finalVal = fixtures[key] || '1';
+    if (finalVal === '1') fallbackParams.push(paramName);
+    return finalVal;
   });
+
+  // If no AI layer, feature disabled, or no fallback params — return synchronously
+  if (!aiLayer || !aiLayer.featureFlags || !aiLayer.featureFlags.pathResolution || fallbackParams.length === 0) {
+    return resolved;
+  }
+
+  // AI available and we have params that fell back to "1" — resolve them asynchronously
+  return (async () => {
+    let aiResolved = resolved;
+    const fixtureIdsList = Object.values(fixtures).filter(v => typeof v === 'string' && v.length > 1);
+
+    for (const paramName of fallbackParams) {
+      try {
+        const aiResult = await aiLayer.resolvePathParam({
+          endpoint: endpointPath,
+          paramName,
+          fixtureIds: fixtureIdsList,
+          responseChainIds: resourceIds
+        });
+
+        // If AI returns a valid ID, replace the "1" in the resolved path
+        if (aiResult && typeof aiResult === 'string' && aiResult.trim().length > 0) {
+          // Replace the first occurrence of "1" that corresponds to this param's position
+          // Since we resolved left-to-right and the fallback was "1", we can do a targeted replace
+          aiResolved = aiResolved.replace(/\/1(?=\/|$)/, `/${aiResult.trim()}`);
+        }
+      } catch {
+        // AI call failed — keep the fallback "1" (graceful degradation)
+      }
+    }
+
+    return aiResolved;
+  })();
 }
 
 /**
@@ -217,8 +344,15 @@ function parseTestData(raw) {
 
 /**
  * Build the full URL from base + path + optional query params from test data.
+ *
+ * @param {string} endpointPath - The raw endpoint path
+ * @param {object} testCase - Test case row data
+ * @param {object} config - Suite config
+ * @param {object} responseChain - Response chain with resourceIds
+ * @param {object} [aiLayer] - Optional AI layer instance
+ * @returns {string|Promise<string>} Full URL (sync when no AI needed, async when AI consulted)
  */
-function buildUrl(endpointPath, testCase, config, responseChain) {
+function buildUrl(endpointPath, testCase, config, responseChain, aiLayer) {
   let apiBase = (
     config?.suites?.api?.baseUrl ||
     config?.api?.baseUrl ||
@@ -228,67 +362,74 @@ function buildUrl(endpointPath, testCase, config, responseChain) {
   // Fix malformed URLs (http:/ → http://)
   apiBase = apiBase.replace(/^(https?):\/([^/])/, '$1://$2');
 
-  const resolved = resolvePathParams(endpointPath, testCase, config, responseChain);
+  const resolvedResult = resolvePathParams(endpointPath, testCase, config, responseChain, aiLayer);
   const testData = parseTestData(testCase.testData || testCase['Test Data'] || '');
 
-  // Avoid double-prefixing: if apiBase ends with the start of the path, don't duplicate
-  // e.g. apiBase = "http://host/api" and path = "/api/identity/..." → strip leading /api from path
-  let effectivePath = resolved;
-  try {
-    const basePathname = new URL(apiBase).pathname.replace(/\/$/, '');
-    if (basePathname && effectivePath.startsWith(basePathname)) {
-      effectivePath = effectivePath.slice(basePathname.length);
-    }
-  } catch {}
+  // Helper that builds the final URL from a resolved path string
+  const buildFinalUrl = (resolved) => {
+    // Avoid double-prefixing: if apiBase ends with the start of the path, don't duplicate
+    // e.g. apiBase = "http://host/api" and path = "/api/identity/..." → strip leading /api from path
+    let effectivePath = resolved;
+    try {
+      const basePathname = new URL(apiBase).pathname.replace(/\/$/, '');
+      if (basePathname && effectivePath.startsWith(basePathname)) {
+        effectivePath = effectivePath.slice(basePathname.length);
+      }
+    } catch {}
 
-  // For GET endpoints, append testData as query params
-  // BUT exclude keys that were already consumed as path parameters
-  const isGet = inferMethod(endpointPath, testCase) === 'GET';
-  let queryString = '';
-  if (isGet && Object.keys(testData).length > 0) {
-    // Determine which keys were used for path param resolution
-    const pathParamNames = new Set();
-    (endpointPath.match(/\{([^}]+)\}/g) || []).forEach(match => {
-      pathParamNames.add(match.slice(1, -1).toLowerCase());
-    });
+    // For GET endpoints, append testData as query params
+    // BUT exclude keys that were already consumed as path parameters
+    const isGet = inferMethod(endpointPath, testCase) === 'GET';
+    let queryString = '';
+    if (isGet && Object.keys(testData).length > 0) {
+      // Determine which keys were used for path param resolution
+      const pathParamNames = new Set();
+      (endpointPath.match(/\{([^}]+)\}/g) || []).forEach(match => {
+        pathParamNames.add(match.slice(1, -1).toLowerCase());
+      });
 
-    const safeData = {};
-    for (const [k, v] of Object.entries(testData)) {
-      const str = String(v);
-      // Skip if key matches a path param name (already resolved in URL path)
-      if (pathParamNames.has(k.toLowerCase())) continue;
-      // Skip placeholder/generic values
-      if (str && !/^(none|n\/a|-|valid.*|auth.*|bearer.*|jwt.*|token.*)$/i.test(str) && str.length < 100) {
-        safeData[k] = str;
+      const safeData = {};
+      for (const [k, v] of Object.entries(testData)) {
+        const str = String(v);
+        // Skip if key matches a path param name (already resolved in URL path)
+        if (pathParamNames.has(k.toLowerCase())) continue;
+        // Skip placeholder/generic values
+        if (str && !/^(none|n\/a|-|valid.*|auth.*|bearer.*|jwt.*|token.*)$/i.test(str) && str.length < 100) {
+          safeData[k] = str;
+        }
+      }
+      if (Object.keys(safeData).length > 0) {
+        queryString = `?${new URLSearchParams(safeData).toString()}`;
       }
     }
-    if (Object.keys(safeData).length > 0) {
-      queryString = `?${new URLSearchParams(safeData).toString()}`;
-    }
+
+    // If no query params from testData, check if testData has key=value style data
+    // that wasn't parsed (e.g. free-text descriptions). Let the endpoint run without
+    // extra query params — if it fails, adaptiveRetry + AI will handle it.
+    
+
+    return `${apiBase}${effectivePath}${queryString}`;
+  };
+
+  // If resolvePathParams returned a Promise (AI consultation needed), handle async
+  if (resolvedResult && typeof resolvedResult.then === 'function') {
+    return resolvedResult.then(buildFinalUrl);
   }
 
-  // Inject required query params for known endpoints that need them
-  if (isGet && !queryString) {
-    const fixtures = config?.suites?.fixtures || {};
-    const resourceIds = responseChain?.resourceIds || {};
-    const lowerPath = endpointPath.toLowerCase();
-    if (/permissions\/matrix/.test(lowerPath)) {
-      const roleId = resourceIds.roles || resourceIds.roleId || fixtures.roleId || '1';
-      queryString = `?roleId=${roleId}`;
-    } else if (/intellicar\/lookup/.test(lowerPath)) {
-      const vehicleId = resourceIds.vehicles || resourceIds.vehicleId || fixtures.vehicleId || '1';
-      queryString = `?vehicleId=${vehicleId}`;
-    }
-  }
-
-  return `${apiBase}${effectivePath}${queryString}`;
+  return buildFinalUrl(resolvedResult);
 }
 
 /**
  * Parse the Endpoints cell into an array of endpoint descriptors.
  * Each descriptor: { path, method, url, parameterized, rawPath }
+ *
+ * @param {object} testCase - Test case row data
+ * @param {object} config - Suite config
+ * @param {object} responseChain - Response chain with resourceIds
+ * @param {object} [aiLayer] - Optional AI layer instance for augmentation
+ * @returns {Array|Promise<Array>} Array of endpoint descriptors (async when AI is consulted)
  */
-function parseEndpoints(testCase, config, responseChain) {
+function parseEndpoints(testCase, config, responseChain, aiLayer) {
   const rawCell = (
     testCase.endpoints ||
     testCase.Endpoints ||
@@ -305,13 +446,61 @@ function parseEndpoints(testCase, config, responseChain) {
     .map(p => p.trim())
     .filter(Boolean);
 
-  return parts.map(rawPath => {
-    const method = inferMethod(rawPath, testCase);
-    const parameterized = /\{[^}]+\}/.test(rawPath);
-    const url = buildUrl(rawPath, testCase, config, responseChain);
+  // Check if any result might be a Promise (AI layer provided)
+  if (!aiLayer) {
+    // Synchronous path — no AI layer, behavior identical to before
+    return parts.map(rawPath => {
+      // Strip embedded HTTP method prefix (e.g., "POST /auth/register" → "/auth/register")
+      const { method: embeddedMethod, path: cleanPath } = extractEmbeddedMethod(rawPath);
+      const method = embeddedMethod || inferMethod(cleanPath, testCase);
+      const parameterized = /\{[^}]+\}/.test(cleanPath);
+      const url = buildUrl(cleanPath, testCase, config, responseChain);
 
-    return { rawPath, path: rawPath, method, url, parameterized };
-  });
+      return { rawPath: cleanPath, path: cleanPath, method, url, parameterized };
+    });
+  }
+
+  // Async path — AI layer provided, methods/URLs may be Promises
+  return (async () => {
+    const results = [];
+    for (const rawPath of parts) {
+      // Strip embedded HTTP method prefix
+      const { method: embeddedMethod, path: cleanPath } = extractEmbeddedMethod(rawPath);
+      const methodResult = embeddedMethod || inferMethod(cleanPath, testCase, aiLayer);
+      const parameterized = /\{[^}]+\}/.test(cleanPath);
+      const urlResult = buildUrl(cleanPath, testCase, config, responseChain, aiLayer);
+
+      // Await if Promises were returned
+      const method = typeof methodResult === 'object' && methodResult && typeof methodResult.then === 'function'
+        ? await methodResult
+        : methodResult;
+      const url = typeof urlResult === 'object' && urlResult && typeof urlResult.then === 'function'
+        ? await urlResult
+        : urlResult;
+
+      results.push({ rawPath: cleanPath, path: cleanPath, method, url, parameterized });
+    }
+    return results;
+  })();
 }
 
-module.exports = { parseEndpoints, inferMethod, resolvePathParams, parseTestData, buildUrl };
+/**
+ * Extract an embedded HTTP method prefix from an endpoint string.
+ * Handles formats like "POST /auth/register" or "GET /api/users"
+ * returned by AI inference.
+ *
+ * @param {string} rawPath - Raw endpoint string potentially containing "METHOD /path"
+ * @returns {{ method: string|null, path: string }} Extracted method and clean path
+ */
+function extractEmbeddedMethod(rawPath) {
+  const match = rawPath.match(/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(.+)$/i);
+  if (match) {
+    let path = match[2].trim();
+    // Ensure path starts with /
+    if (!path.startsWith('/')) path = '/' + path;
+    return { method: match[1].toUpperCase(), path };
+  }
+  return { method: null, path: rawPath };
+}
+
+module.exports = { parseEndpoints, inferMethod, resolvePathParams, parseTestData, buildUrl, extractEmbeddedMethod };

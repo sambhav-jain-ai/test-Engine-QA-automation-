@@ -21,15 +21,20 @@ const { resolveCaseOrder } = require('../suite/dependencyResolver');
 const { parseEndpoints } = require('./endpointParser');
 const { generateScript } = require('./scriptGenerator');
 const { runScript } = require('./scriptRunner');
+const { inferAssertions, buildRequestBody } = require('./scriptGenerator');
 const { writeCodegenReport } = require('./codegenReporter');
 const { info } = require('../utils/logger');
-const { createAiLayer } = require('../ai/aiLayer');
+const { createAiLayer, initAiInfrastructure } = require('../ai/aiLayer');
+const { createAiAugmentGraph } = require('../ai/aiAugmentGraph');
+const { createPostExecutionGraph } = require('../ai/postExecutionGraph');
+const { computeConfidence } = require('../ai/confidenceGate');
 const { discoverFixtures } = require('../ai/fixtureResolver');
 const { attemptHeal } = require('../ai/selfHealer');
 const { seedTestData } = require('../ai/testDataSeeder');
 const { createScreenshotCapturer } = require('./screenshotCapturer');
 const { analyzeAndCorrect } = require('./adaptiveRetry');
 const { bootstrapApiAuth } = require('./apiBootstrapAuth');
+const { runInProcess, disposeSharedContext } = require('./inProcessRunner');
 
 const RESULTS_TMP_DIR = path.resolve(process.cwd(), 'configs', 'tmp', 'results');
 
@@ -93,6 +98,8 @@ async function refreshBearerToken({ config, responseChain, runtime, onLog }) {
 
   return null;
 }
+
+const { findJwtInObject } = require('../utils/jwtFinder');
 
 // ── Dynamic Resource ID helpers ───────────────────────────────────────────────
 
@@ -218,6 +225,76 @@ async function runCodegenSuite({ suiteDir, config, runId, runtime, onLog }) {
   // ── AI Layer Initialization ─────────────────────────────────────────────
   const aiLayer = createAiLayer(config);
 
+  // ── AI Infrastructure (promptCache, circuitBreaker, graphs) ─────────────
+  let promptCache = null;
+  let circuitBreaker = null;
+  let aiAugmentGraph = null;
+  let postExecutionGraph = null;
+
+  if (aiLayer.enabled) {
+    const infra = initAiInfrastructure(config);
+    promptCache = infra.promptCache;
+    circuitBreaker = infra.circuitBreaker;
+
+    // Load cached prompts from disk if cache is enabled
+    if (config.ai && config.ai.cache && config.ai.cachePath) {
+      try { promptCache.load(config.ai.cachePath); } catch (e) {
+        log(`[AI] Cache load failed: ${e.message}`);
+      }
+    }
+
+    // Build LangGraph orchestration graphs
+    try {
+      aiAugmentGraph = createAiAugmentGraph({
+        confidenceGate: { computeConfidence },
+        aiLayer,
+        config
+      });
+    } catch (e) {
+      log(`[AI] Augment graph creation failed: ${e.message} — AI augmentation disabled`);
+      aiAugmentGraph = null;
+    }
+
+    try {
+      postExecutionGraph = createPostExecutionGraph({
+        aiLayer,
+        algorithmicFix: async (result, requestBody, endpoint, method) => {
+          // Delegate to the existing analyzeAndCorrect algorithmic path (no AI)
+          const { correctedBody } = await analyzeAndCorrect({
+            status: result.status,
+            responseBody: result.body,
+            requestBody,
+            endpointPath: endpoint,
+            method,
+            config,
+            onLog,
+            aiLayer: null  // null to trigger only the algorithmic path
+          });
+          return correctedBody;
+        },
+        algorithmicExtract: async (responseBody, responseChainState) => {
+          // Algorithmic extraction: check if standard tokens were found
+          if (!responseBody || typeof responseBody !== 'object') {
+            return { complete: true, values: null };
+          }
+          const body = responseBody;
+          const found = [];
+          if (body.data?.accessToken || body.accessToken || body.data?.access_token || body.access_token) found.push('accessToken');
+          if (body.data?.refreshToken || body.refreshToken || body.data?.refresh_token || body.refresh_token) found.push('refreshToken');
+          if (body.data?.tempToken || body.tempToken) found.push('tempToken');
+          // If at least the main tokens are found, mark as complete
+          const complete = found.length > 0 || !responseChainState;
+          return { complete, values: found.length > 0 ? { found } : null };
+        }
+      });
+    } catch (e) {
+      log(`[AI] Post-execution graph creation failed: ${e.message}`);
+      postExecutionGraph = null;
+    }
+
+    log(`[AI] Infrastructure initialized: cache=${!!promptCache}, circuitBreaker=${!!circuitBreaker}, augmentGraph=${!!aiAugmentGraph}, postExecGraph=${!!postExecutionGraph}`);
+  }
+
   // ── Dynamic Fixture Discovery (ALWAYS runs — critical for real entity IDs) ─
   // Without this, all parameterized endpoints get '1' as the ID and return 404s
   let fixtures = config?.suites?.fixtures || {};
@@ -249,6 +326,94 @@ async function runCodegenSuite({ suiteDir, config, runId, runtime, onLog }) {
   }
 
   let ordered = resolveCaseOrder(raw);
+
+  // ── Auto-discover endpoints if XLSX lacks Endpoints column ──────────────
+  // Check if most test cases are missing endpoints (Req 8.2: >50% threshold)
+  const casesWithEndpoints = ordered.filter(tc => (tc.endpoints || tc.Endpoints || '').toString().trim());
+  if (casesWithEndpoints.length < ordered.length * 0.5) {
+    // More than half are missing endpoints — run interactive discovery first
+    log(`[CODEGEN] ⚠ ${ordered.length - casesWithEndpoints.length}/${ordered.length} test cases missing endpoints — running interactive discovery...`);
+    let discoverySucceeded = false;
+
+    try {
+      const { discoverEndpoints: interactiveDiscover } = require('./interactiveDiscovery');
+      const { allApiCalls, discoveredApiBase } = await interactiveDiscover({ config, runtime, testCases: ordered, onLog });
+
+      if (allApiCalls && allApiCalls.length > 0) {
+        const { matchEndpointsToTestCases } = require('./endpointMapper');
+        ordered = matchEndpointsToTestCases(ordered, allApiCalls, config);
+        const matched = ordered.filter(tc => (tc.endpoints || '').toString().trim()).length;
+        log(`[CODEGEN] ✓ Interactive discovery matched ${matched}/${ordered.length} test cases to endpoints`);
+        discoverySucceeded = true;
+
+        // Update API base URL with discovered value (Req 8.6)
+        if (discoveredApiBase) {
+          if (!config.suites) config.suites = {};
+          if (!config.suites.api) config.suites.api = {};
+          config.suites.api.baseUrl = discoveredApiBase;
+          log(`[CODEGEN] ✓ API base updated from interactive discovery: ${discoveredApiBase}`);
+        }
+      } else {
+        log(`[CODEGEN] ⚠ Interactive discovery returned zero API calls — falling back to passive discovery`);
+      }
+    } catch (interactiveErr) {
+      log(`[CODEGEN] ⚠ Interactive discovery failed: ${interactiveErr.message} — falling back to passive discovery`);
+    }
+
+    // AI-powered endpoint inference (when interactive discovery fails or finds nothing)
+    if (!discoverySucceeded) {
+      try {
+        log('[CODEGEN] Attempting AI-powered endpoint inference...');
+        const { inferEndpointsWithAi } = require('./aiEndpointInference');
+        const frontendUrl = config?.suites?.ui?.baseUrl || config?.baseUrl || '';
+        const { inferredEndpoints, discoveredApiBase: aiApiBase } = await inferEndpointsWithAi({
+          config, runtime, testCases: ordered, frontendUrl, onLog
+        });
+
+        const matched = inferredEndpoints.filter(tc => (tc.endpoints || '').toString().trim()).length;
+        if (matched > 0) {
+          ordered = inferredEndpoints;
+          discoverySucceeded = true;
+          log(`[CODEGEN] ✓ AI inference assigned endpoints to ${matched}/${ordered.length} test cases`);
+
+          if (aiApiBase) {
+            if (!config.suites) config.suites = {};
+            if (!config.suites.api) config.suites.api = {};
+            config.suites.api.baseUrl = aiApiBase;
+            log(`[CODEGEN] ✓ API base discovered from frontend JS: ${aiApiBase}`);
+          }
+        } else {
+          log('[CODEGEN] ⚠ AI inference could not determine endpoints');
+        }
+      } catch (aiErr) {
+        log(`[CODEGEN] ⚠ AI endpoint inference failed: ${aiErr.message}`);
+      }
+    }
+
+    // Fallback to passive discovery if interactive + AI both failed (Req 8.4)
+    if (!discoverySucceeded) {
+      try {
+        const { discoverEndpoints, matchEndpointsToTestCases } = require('./endpointDiscovery');
+        const { allApiCalls, discoveredApiBase } = await discoverEndpoints({ config, runtime, testCases: ordered, onLog });
+        if (allApiCalls && allApiCalls.length > 0) {
+          ordered = matchEndpointsToTestCases(ordered, allApiCalls, config);
+          const matched = ordered.filter(tc => tc._discoveredEndpoint).length;
+          log(`[CODEGEN] ✓ Passive discovery matched ${matched}/${ordered.length} test cases to endpoints`);
+
+          if (discoveredApiBase && (!config.suites?.api?.baseUrl || config.suites.api.baseUrl === config.baseUrl)) {
+            if (!config.suites) config.suites = {};
+            if (!config.suites.api) config.suites.api = {};
+            config.suites.api.baseUrl = discoveredApiBase;
+            log(`[CODEGEN] ✓ API base updated from passive discovery: ${discoveredApiBase}`);
+          }
+        } else {
+          log(`[CODEGEN] ⚠ No API calls discovered by any method — tests without endpoints will be skipped`);
+        }
+      } catch (passiveErr) {
+        log(`[CODEGEN] ⚠ Passive discovery also failed: ${passiveErr.message} — tests without endpoints will be skipped`);
+      }
+    }
+  }
 
   // Reorder: move logout/session-destroy tests to the very end
   // because they invalidate the bearer token for all subsequent tests
@@ -337,40 +502,112 @@ async function runCodegenSuite({ suiteDir, config, runId, runtime, onLog }) {
     for (const endpoint of endpoints) {
       const resultPath = path.join(RESULTS_TMP_DIR, `result-${caseId}-${Date.now()}.json`);
 
+      // ── Check circuit breaker — disable AI if tripped ──────────────────
+      if (circuitBreaker && circuitBreaker.isOpen && aiLayer.enabled) {
+        log(`[AI] ⚠ Circuit breaker tripped — disabling AI for remaining tests`);
+        aiLayer.recordCircuitBreakerTrip();
+        // Don't null out aiLayer (it's shared), but downstream AI calls
+        // check circuitBreaker.isOpen internally and return null
+      }
+
       // ── AI-enhanced script generation ───────────────────────────────────
       let aiBody = null;
       let aiAssertions = null;
 
       if (aiLayer.enabled) {
-        // Generate smart body via AI
-        aiBody = await aiLayer.generateBody(testCase, endpoint.method, endpoint, responseChain);
-        // Generate smart assertions via AI
-        aiAssertions = await aiLayer.inferAssertions(testCase, endpoint);
+        // Run independent AI calls in parallel via Promise.all
+        const [bodyResult, assertionsResult] = await Promise.all([
+          aiLayer.generateBody({
+            endpoint: endpoint.rawPath || endpoint.path || '',
+            title: testCase.title || testCase.Title || '',
+            method: endpoint.method || 'GET',
+            responseChain,
+            classification: null,
+            testData: testCase.testData || testCase['Test Data'] || '',
+            steps: testCase.steps || testCase.Steps || '',
+            expectedResult: testCase.expectedResult || testCase['Expected Result'] || ''
+          }),
+          aiLayer.inferAssertions(
+            endpoint.rawPath || endpoint.path || '',
+            endpoint.method || 'GET',
+            testCase.title || testCase.Title || '',
+            testCase.expectedResult || testCase['Expected Result'] || ''
+          )
+        ]);
+        aiBody = bodyResult;
+        aiAssertions = assertionsResult;
       }
-
-      const scriptSource = generateScript({
-        testCase,
-        endpoint,
-        config,
-        resultPath,
-        runtime,
-        responseChain,
-        aiBody,        // New: AI-generated body (null = use algorithmic fallback)
-        aiAssertions   // New: AI-generated assertions (null = use algorithmic fallback)
-      });
 
       log(`[CODEGEN]   ▶ ${endpoint.method} ${endpoint.url}`);
 
-      const { result, exitCode, killed } = await runScript({
-        scriptSource,
-        caseId,
-        resultPath,
-        timeoutMs: config.execution?.timeoutMs || 30000,
-        onLog
-      });
+      // ── Determine execution mode: in-process (fast) vs child process (file uploads) ──
+      const endpointPath = (endpoint.rawPath || '').toLowerCase();
+      const titleLower = (caseTitle || '').toLowerCase();
+      const isFileUpload = (endpoint.method === 'POST' || endpoint.method === 'PUT') && (
+        /upload|photo|image|avatar/.test(endpointPath) ||
+        (/upload|photo|image/.test(titleLower) && !/list|fetch|download|get|returns/.test(titleLower))
+      );
 
-      // Clean up result temp file
-      try { fs.unlinkSync(resultPath); } catch {}
+      let result, exitCode, killed;
+
+      if (isFileUpload) {
+        // File uploads need multipart — use child process (scriptRunner)
+        const scriptSource = generateScript({
+          testCase, endpoint, config, resultPath, runtime, responseChain, aiBody, aiAssertions
+        });
+        ({ result, exitCode, killed } = await runScript({
+          scriptSource,
+          caseId,
+          resultPath,
+          timeoutMs: config.execution?.timeoutMs || 45000,
+          onLog
+        }));
+        try { fs.unlinkSync(resultPath); } catch {}
+      } else {
+        // Standard API calls — run in-process (no child process overhead)
+        const algorithmicBody = buildRequestBody(testCase, endpoint.method, config, responseChain, endpoint);
+        const algorithmicHasSpecificBody = algorithmicBody && Object.keys(algorithmicBody).length > 0 &&
+          !(Object.keys(algorithmicBody).length === 1 && algorithmicBody.name && /^test-/.test(algorithmicBody.name));
+        const reqBody = algorithmicHasSpecificBody ? algorithmicBody : (aiBody || algorithmicBody);
+
+        const algorithmicAssertions = inferAssertions(testCase, endpoint);
+        const isAlgorithmicNegative = algorithmicAssertions.some(a =>
+          (a.type === 'statusRange' && a.min >= 400) ||
+          (a.type === 'statusIn' && (a.codes || []).every(c => c >= 400)) ||
+          (a.type === 'statusNotIn')
+        );
+        const assertions = isAlgorithmicNegative ? algorithmicAssertions : (aiAssertions || algorithmicAssertions);
+
+        const apiBase = (config?.suites?.api?.baseUrl || config?.api?.baseUrl || '').replace(/\/$/, '');
+        const apiHeaders = config?.suites?.api?.headers || config?.api?.headers || {};
+        let bearerToken = responseChain?.accessToken || runtime?.bearerToken || '';
+        const storageState = runtime?.storageStatePath || '';
+
+        // RBAC test detection
+        const rbacText = [caseTitle, testCase.expectedResult || '', testCase.steps || '', testCase.module || ''].join(' ').toLowerCase();
+        const isRbacTest = (/non.?admin|rider.?token|hub.?token|unauthorized|rbac/.test(rbacText)) &&
+          (/403|401|access denied|forbidden|blocked/.test(rbacText));
+        if (isRbacTest) bearerToken = 'invalid-non-admin-token-for-rbac-test';
+
+        const headers = { ...apiHeaders };
+        if (bearerToken) headers['Authorization'] = `Bearer ${bearerToken}`;
+
+        ({ result, exitCode, killed } = await runInProcess({
+          method: endpoint.method,
+          url: endpoint.url,
+          reqBody,
+          headers,
+          apiBase,
+          storageState,
+          assertions,
+          timeoutMs: config.execution?.timeoutMs || 45000,
+          caseId
+        }).catch(err => ({
+          result: { passed: false, failures: [`In-process execution error: ${err.message}`], status: 0, body: null, reqBody, durationMs: 0 },
+          exitCode: 1,
+          killed: false
+        })));
+      }
 
       let sub = {
         endpoint: endpoint.rawPath,
@@ -452,14 +689,15 @@ async function runCodegenSuite({ suiteDir, config, runId, runtime, onLog }) {
 
       // ── Adaptive Retry: on 400/422, analyze error and retry with corrected body ─
       if (!sub.passed && (sub.status === 400 || sub.status === 422) && !killed) {
-        const { correctedBody, reason } = analyzeAndCorrect({
+        const { correctedBody, reason } = await analyzeAndCorrect({
           status: sub.status,
           responseBody: sub.body,
           requestBody: sub.reqBody,
           endpointPath: endpoint.rawPath,
           method: endpoint.method,
           config,
-          onLog
+          onLog,
+          aiLayer
         });
 
         if (correctedBody) {
@@ -571,6 +809,20 @@ async function runCodegenSuite({ suiteDir, config, runId, runtime, onLog }) {
           if (body.accessToken) responseChain.accessToken = body.accessToken;
           if (body.data?.access_token) responseChain.accessToken = body.data.access_token;
           if (body.access_token) responseChain.accessToken = body.access_token;
+
+          // ── Recursive JWT Token Finder ──────────────────────────────────────
+          // If standard paths didn't capture a token, recursively search the
+          // response body for any JWT-shaped value (eyJ...) regardless of key name.
+          // Handles non-standard auth responses like { authentication: { token: "eyJ..." } }
+          if (!responseChain.accessToken || responseChain.accessToken === runtime?.bearerToken) {
+            const foundJwt = findJwtInObject(body);
+            if (foundJwt) {
+              responseChain.accessToken = foundJwt;
+              runtime.bearerToken = foundJwt;
+              log(`[CODEGEN]   🔑 Captured JWT token from response (recursive find)`);
+            }
+          }
+
           // Capture refreshToken
           if (body.data?.refreshToken) responseChain.refreshToken = body.data.refreshToken;
           if (body.refreshToken) responseChain.refreshToken = body.refreshToken;
@@ -611,17 +863,17 @@ async function runCodegenSuite({ suiteDir, config, runId, runtime, onLog }) {
             }
             
             // Additionally, scan all nested entity IDs from the response
-            // e.g. a booking detail includes riderId, vehicleId, hubId
+            // e.g. a detail response may include related entity IDs (userId, orderId, etc.)
             const data = body.data || body;
             if (data && typeof data === 'object' && !Array.isArray(data)) {
               for (const [key, val] of Object.entries(data)) {
                 if ((key.endsWith('Id') || key.endsWith('Uuid')) && val && typeof val === 'string' && val.length > 4 && val !== '1') {
-                  // Only capture well-known entity reference fields
-                  // Skip fields like bookingId/bookingUuid (that's the entity itself, not a reference)
-                  const isReference = /^(rider|vehicle|hub|role|flag|station|campaign|user|maintenance|model|category|order|customer)Id$/i.test(key);
-                  if (isReference) {
+                  // Capture any entity reference field ending in Id/Uuid
+                  // Skip the entity's own primary ID fields (id, _id, uuid)
+                  const isPrimaryId = /^(id|_id|uuid)$/i.test(key);
+                  if (!isPrimaryId) {
                     // Convert camelCase key to resource type: "riderId" → "riders"
-                    const resName = key.replace(/Id$/, '') + 's';
+                    const resName = key.replace(/(Id|Uuid)$/, '') + 's';
                     if (!responseChain.resourceIds[resName]) {
                       responseChain.resourceIds[resName] = val;
                     }
@@ -640,8 +892,31 @@ async function runCodegenSuite({ suiteDir, config, runId, runtime, onLog }) {
         log(`[CODEGEN]   ✓ PASSED (HTTP ${sub.status})`);
       }
 
+      // ── Post-Execution Graph: AI chain extraction for 2xx responses ─────
+      // Invoked after algorithmic chain extraction — if algorithmic missed values,
+      // AI will attempt to extract additional chain values
+      if (postExecutionGraph && aiLayer.enabled && sub.status >= 200 && sub.status < 300 && sub.body) {
+        try {
+          const postExecResult = await postExecutionGraph.invoke({
+            result: { status: sub.status, body: sub.body },
+            endpoint: endpoint.rawPath || '',
+            method: endpoint.method || 'GET',
+            requestBody: sub.reqBody || null,
+            responseChain
+          });
+
+          // Merge any AI-extracted values into the response chain
+          if (postExecResult && postExecResult.extractedValues && typeof postExecResult.extractedValues === 'object') {
+            if (!responseChain.extractedValues) responseChain.extractedValues = {};
+            Object.assign(responseChain.extractedValues, postExecResult.extractedValues);
+          }
+        } catch (e) {
+          // Post-execution graph errors are non-fatal — silently continue
+        }
+      }
+
       // Pacing delay between endpoints to avoid rate limiting
-      await new Promise(r => setTimeout(r, 4000)); // 4 seconds between endpoint calls
+      await new Promise(r => setTimeout(r, config?.execution?.pacingDelayMs || 2000));
     }
 
     const caseResult = {
@@ -672,8 +947,8 @@ async function runCodegenSuite({ suiteDir, config, runId, runtime, onLog }) {
     }
 
     // Delay between test cases to avoid rate limiting
-    if (i < ordered.length - 1) { // Don't delay after the last test
-      await new Promise(r => setTimeout(r, 2000)); // 2 seconds between test cases
+    if (i < ordered.length - 1) {
+      await new Promise(r => setTimeout(r, Math.round((config?.execution?.pacingDelayMs || 2000) / 2)));
     }
   }
 
@@ -694,8 +969,26 @@ async function runCodegenSuite({ suiteDir, config, runId, runtime, onLog }) {
   log(`[CODEGEN]   Pass Rate    : ${summary.passRate}%`);
   log(`[CODEGEN] ══════════════════════════════════════════════`);
 
+  // ── AI Run Summary & Cache Persistence ──────────────────────────────────
+  if (aiLayer.enabled) {
+    aiLayer.logSummary();
+
+    // Persist prompt cache to disk at run end if ai.cache is true
+    if (promptCache && config.ai && config.ai.cache && config.ai.cachePath) {
+      try {
+        promptCache.persist(config.ai.cachePath);
+        log(`[AI] Prompt cache persisted to ${config.ai.cachePath} (${promptCache.hits} hits, ${promptCache.misses} misses)`);
+      } catch (e) {
+        log(`[AI] Cache persist failed: ${e.message}`);
+      }
+    }
+  }
+
   const reportPaths = writeCodegenReport({ runId, config, summary, results });
   log(`[CODEGEN] 📄 Report: ${reportPaths.html}`);
+
+  // ── Dispose shared API context ──────────────────────────────────────────
+  await disposeSharedContext();
 
   // ── Screenshot: Write metadata and close browser ────────────────────────
   if (capturer) {

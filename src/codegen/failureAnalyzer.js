@@ -181,37 +181,44 @@ function analyzeOne(result, knowledge, config, log) {
 
 /**
  * Look up the correct entity ID from crawl knowledge based on the endpoint path.
+ * Uses a generic algorithm: extracts resource name from endpoint path segments
+ * and looks for matching fixture keys.
  */
 function resolveFromKnowledge(endpointPath, knowledge) {
   const ep = endpointPath.toLowerCase();
   const fixtures = knowledge.fixtures || {};
 
-  if (/flag/i.test(ep) && fixtures.flagId) return { flagId: fixtures.flagId };
-  if (/maintenance/i.test(ep) && fixtures.maintenanceId) return { maintenanceId: fixtures.maintenanceId };
-  if (/campaign/i.test(ep) && fixtures.campaignId) return { campaignId: fixtures.campaignId };
-  if (/variant.?color/i.test(ep) && fixtures.variantColorId) return { variantColorId: fixtures.variantColorId };
-  if (/vehicle/i.test(ep) && fixtures.vehicleId) return { vehicleId: fixtures.vehicleId };
-  if (/rider/i.test(ep) && fixtures.riderId) return { riderId: fixtures.riderId };
-  if (/booking/i.test(ep) && fixtures.bookingId) return { bookingId: fixtures.bookingId };
-  if (/role/i.test(ep) && fixtures.roleId) return { roleId: fixtures.roleId };
-  if (/station/i.test(ep) && fixtures.stationId) return { stationId: fixtures.stationId };
+  // Extract meaningful path segments (skip common prefixes like api, v1, admin, etc.)
+  const segments = ep.split('/').filter(s => s && !/^(api|v\d+|admin|public|internal|auth|service)$/.test(s));
+  
+  // For each segment, check if there's a matching fixture key (segmentId or segment + 'Id')
+  for (const seg of segments) {
+    const singular = seg.replace(/s$/, '');
+    const idKey = singular + 'Id';
+    if (fixtures[idKey]) return { [idKey]: fixtures[idKey] };
+    // Also try exact segment name as key
+    if (fixtures[seg + 'Id']) return { [seg + 'Id']: fixtures[seg + 'Id'] };
+  }
 
   return null;
 }
 
 /**
  * Resolve a field value using knowledge from the crawl.
+ * Generic algorithm: matches field names ending in 'Id' to fixture keys.
  */
 function resolveFieldFromKnowledge(fieldName, errorMsg, knowledge, config) {
   const field = fieldName.toLowerCase();
   const fixtures = knowledge.fixtures || {};
 
-  // ID fields — use discovered fixtures
-  if (/hubid/i.test(field)) return fixtures.hubId || null;
-  if (/vehicleid/i.test(field)) return fixtures.vehicleId || null;
-  if (/riderid/i.test(field)) return fixtures.riderId || null;
-  if (/roleid/i.test(field)) return fixtures.roleId || null;
-  if (/bookingid/i.test(field)) return fixtures.bookingId || null;
+  // Generic ID field resolution — match any field ending in 'id' to fixtures
+  if (/id$/i.test(field)) {
+    // Direct match: fieldName exists in fixtures
+    if (fixtures[fieldName]) return fixtures[fieldName];
+    // Case-insensitive match
+    const match = Object.keys(fixtures).find(k => k.toLowerCase() === field);
+    if (match) return fixtures[match];
+  }
 
   // Format-specific fields
   if (/registrationnumber|reg.?number/i.test(field)) {

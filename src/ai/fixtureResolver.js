@@ -98,9 +98,10 @@ function extractPrefixesFromEndpoints(testCases) {
  * @param {string} opts.bearerToken - Auth token for API calls
  * @param {Array}  [opts.testCases] - Test cases from XLSX (to extract path prefixes)
  * @param {function} [opts.onLog] - Log callback
+ * @param {object} [opts.aiLayer] - Optional AI layer instance for non-standard response structure extraction
  * @returns {Promise<object>} Fixture map { entityType: realId }
  */
-async function discoverFixtures({ config, bearerToken, testCases, onLog }) {
+async function discoverFixtures({ config, bearerToken, testCases, onLog, aiLayer }) {
   const log = (line) => { info(line); onLog?.(line); };
   let apiBase = (config?.suites?.api?.baseUrl || config?.baseUrl || '').replace(/\/$/, '');
   // Fix malformed URLs
@@ -150,7 +151,7 @@ async function discoverFixtures({ config, bearerToken, testCases, onLog }) {
       }
     } catch {}
 
-    queries.push(discoverEntity(apiBase, cleanPath, entityType, bearerToken, log));
+    queries.push(discoverEntity(apiBase, cleanPath, entityType, bearerToken, log, aiLayer));
     queryEntityTypes.push(entityType);
   }
 
@@ -183,8 +184,10 @@ async function discoverFixtures({ config, bearerToken, testCases, onLog }) {
 
 /**
  * Query a single list endpoint to get the first entity ID.
+ * After all hardcoded extraction patterns are exhausted, optionally invokes
+ * AI extractFixtureId() to handle non-standard response structures.
  */
-async function discoverEntity(apiBase, pathSegment, entityType, bearerToken, log) {
+async function discoverEntity(apiBase, pathSegment, entityType, bearerToken, log, aiLayer) {
   const url = `${apiBase}${pathSegment}?page=1&pageSize=5&limit=5`;
 
   try {
@@ -244,6 +247,24 @@ async function discoverEntity(apiBase, pathSegment, entityType, bearerToken, log
       if (id) {
         log(`[FIXTURES]   ${entityType}: ✓ "${id}" from ${pathSegment}`);
         return String(id);
+      }
+    }
+
+    // All hardcoded extraction patterns exhausted — try AI fixture extraction
+    if (aiLayer && aiLayer.featureFlags && aiLayer.featureFlags.fixtureDiscovery) {
+      try {
+        const rawResponseJson = JSON.stringify(body).slice(0, 2000);
+        const aiId = await aiLayer.extractFixtureId({
+          responseBody: rawResponseJson,
+          entityType
+        });
+        if (aiId && typeof aiId === 'string' && aiId.trim().length > 0) {
+          log(`[FIXTURES]   ${entityType}: ✓ AI-extracted "${aiId}" from ${pathSegment}`);
+          return String(aiId);
+        }
+      } catch (aiErr) {
+        // AI errors are non-fatal — fall through to static fallback
+        log(`[FIXTURES]   ${entityType}: AI extraction failed — ${aiErr.message || 'unknown error'}`);
       }
     }
 

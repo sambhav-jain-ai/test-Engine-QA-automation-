@@ -115,19 +115,22 @@ async function executeApi(testCase, classification, assertions, runtime, state, 
     method = "POST";
   }
 
-  const path = interpolateTemplate(routeTemplate, {
-    id: fixtureValue(body, state, "defaultId"),
-    bookingId: fixtureValue(body, state, "bookingId"),
-    riderId: fixtureValue(body, state, "riderId"),
-    roleId: fixtureValue(body, state, "roleId"),
-    logId: fixtureValue(body, state, "logId"),
-    notificationId: fixtureValue(body, state, "notificationId"),
-    refundId: fixtureValue(body, state, "refundId"),
-    flagId: fixtureValue(body, state, "flagId"),
-    requestId: fixtureValue(body, state, "requestId"),
-    vehicleId: fixtureValue(body, state, "vehicleId"),
-    userId: fixtureValue(body, state, "userId")
-  });
+  // Build dynamic fixture map for path parameter interpolation
+  // Covers any {paramName} in route templates using fixture values
+  const fixtureMap = { id: fixtureValue(body, state, "defaultId") };
+  const allFixtures = state?.fixtures || {};
+  for (const [key, val] of Object.entries(allFixtures)) {
+    if (key.endsWith('Id') || key === 'defaultId') {
+      fixtureMap[key] = val;
+    }
+  }
+  // Standard parameter names
+  for (const paramName of ['userId', 'roleId', 'logId', 'notificationId', 'refundId', 'flagId', 'requestId']) {
+    if (!fixtureMap[paramName]) {
+      fixtureMap[paramName] = fixtureValue(body, state, paramName);
+    }
+  }
+  const path = interpolateTemplate(routeTemplate, fixtureMap);
 
   const headers = {
     ...authHeaders(state),

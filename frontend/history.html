@@ -114,7 +114,7 @@
 </nav>
 
 <script>
-const API = 'http://127.0.0.1:8000';
+const API = window.location.origin;
 let allReports = [];
 
 // ── Server Status ──
@@ -149,7 +149,7 @@ async function loadReports() {
             <div class="text-center py-xl">
                 <span class="material-symbols-outlined text-4xl text-error block mb-sm">cloud_off</span>
                 <p class="font-body-md text-on-surface-variant">Could not load reports.<br>
-                Make sure the server is running: <code class="font-code-sm text-secondary">cd backend && npm start</code></p>
+                Make sure the server is running: <code class="font-code-sm text-secondary">npm start</code></p>
             </div>`;
     }
 }

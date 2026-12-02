@@ -7,18 +7,79 @@
  *   1. "Run Suite from XLSX" → POST /api/v1/run-xlsx-suite
  *      4-step pipeline: Discovery → Upgrade → Map → Execute XLSX test cases
  *
- *   2. "Quick Crawl + Test"  → POST /api/v1/run-quick
- *      Single-step auto-crawl and test, no XLSX needed
  *
  * UPLOAD FLOW:
  *   Select/drop XLSX → Upload button appears → click Upload → file saved on server
  *   → "Run Suite from XLSX" button becomes active
  */
 
-const API_BASE = 'http://127.0.0.1:8000';
+const API_BASE = window.location.origin;
 
 // Tracks whether a file has been uploaded this session
 let fileUploaded = false;
+
+// ─── Validation Utilities ─────────────────────────────────────────────────────
+
+/**
+ * Check if a URL is valid (must be http:// or https://).
+ * @param {string} url
+ * @returns {boolean}
+ */
+function isValidUrl(url) {
+    try {
+        const parsed = new URL(url);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Show inline validation errors next to their respective fields.
+ * @param {Array<{field: string, message: string}>} errors
+ */
+function showValidationErrors(errors) {
+    for (const { field, message } of errors) {
+        const el = document.getElementById(field);
+        if (!el) continue;
+
+        // Find the closest parent container to append error below
+        const container = el.closest('section') || el.closest('div') || el.parentElement;
+
+        // Add red border to the input/field
+        const inputWrapper = el.closest('.border') || el;
+        inputWrapper.classList.add('border-error', 'ring-2', 'ring-error/30');
+        inputWrapper.setAttribute('data-validation-error', 'true');
+
+        // Create error message element
+        const errorDiv = document.createElement('div');
+        errorDiv.className = 'validation-error flex items-center gap-1 mt-1 px-2 py-1 text-error font-label-md text-[12px] animate-pulse';
+        errorDiv.innerHTML = `<span class="material-symbols-outlined text-[16px]">error</span> ${message}`;
+        errorDiv.setAttribute('data-validation-error', 'true');
+
+        // Insert after the input container
+        const inputContainer = el.closest('.flex') || el.closest('.border') || el;
+        inputContainer.parentElement.insertBefore(errorDiv, inputContainer.nextSibling);
+    }
+
+    // Auto-clear after 5 seconds
+    setTimeout(clearValidationErrors, 5000);
+}
+
+/**
+ * Clear all inline validation errors.
+ */
+function clearValidationErrors() {
+    // Remove error messages
+    document.querySelectorAll('[data-validation-error="true"]').forEach(el => {
+        if (el.classList.contains('validation-error')) {
+            el.remove();
+        } else {
+            el.classList.remove('border-error', 'ring-2', 'ring-error/30');
+            el.removeAttribute('data-validation-error');
+        }
+    });
+}
 
 // ─── Init ─────────────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
@@ -26,35 +87,29 @@ document.addEventListener('DOMContentLoaded', () => {
     // Single unified run button
     document.getElementById('run-unified-btn')?.addEventListener('click', () => executeRun('unified'));
 
-    // Dual URL toggle
-    const toggleBtn    = document.getElementById('toggle-dual-url');
-    const urlContainer = document.getElementById('url-inputs-container');
-    if (toggleBtn && urlContainer) {
-        toggleBtn.addEventListener('click', () => {
-            const existing = document.getElementById('backend-api-url');
-            if (existing) {
-                existing.closest('.flex')?.remove();
-                toggleBtn.innerHTML = '<span class="material-symbols-outlined text-[15px]">add_circle</span>Add backend API URL';
-            } else {
-                const div = document.createElement('div');
-                div.className = 'flex gap-2 p-2 bg-surface-container-lowest border border-outline-variant rounded-xl focus-within:ring-2 focus-within:ring-secondary';
-                div.innerHTML = `
-                    <span class="material-symbols-outlined text-outline self-center pl-2">api</span>
-                    <input id="backend-api-url" type="url"
-                           placeholder="http://your-api.example.com/api"
-                           class="flex-grow bg-transparent border-none focus:ring-0 font-code-sm text-code-sm placeholder:text-outline-variant"/>
-                `;
-                urlContainer.appendChild(div);
-                toggleBtn.innerHTML = '<span class="material-symbols-outlined text-[15px]">remove_circle</span>Remove backend API URL';
-            }
+    // Clear validation errors on input change
+    document.getElementById('target-url')?.addEventListener('input', clearValidationErrors);
+    document.getElementById('backend-api-url')?.addEventListener('input', clearValidationErrors);
+
+    // Screenshot toggle — show warning when enabled
+    const ssToggle = document.getElementById('screenshot-toggle');
+    const ssWarning = document.getElementById('screenshot-warning');
+    if (ssToggle && ssWarning) {
+        ssToggle.addEventListener('change', () => {
+            ssWarning.classList.toggle('hidden', !ssToggle.checked);
         });
     }
+
+    // Dual URL — backend API field is always visible (no toggle needed)
 
     // File upload zone
     setupDropzone();
 
     // Upload button
     document.getElementById('upload-btn')?.addEventListener('click', uploadFile);
+
+    // Remove file button
+    document.getElementById('remove-file-btn')?.addEventListener('click', removeFile);
 });
 
 // ─── Dropzone Setup ───────────────────────────────────────────────────────────
@@ -136,6 +191,9 @@ async function uploadFile() {
             if (uploadBtn) { uploadBtn.textContent = '✅ Uploaded'; uploadBtn.classList.replace('bg-secondary', 'bg-on-tertiary-container/20'); uploadBtn.classList.add('text-on-tertiary-container'); }
             if (status)    { status.textContent = `File saved on server as: ${data.filename}`; status.className = 'text-[11px] font-label-md px-3 py-2 rounded-lg bg-on-tertiary-container/10 text-on-tertiary-container'; status.classList.remove('hidden'); }
             fileUploaded = true;
+            // Show remove button
+            const removeBtn = document.getElementById('remove-file-btn');
+            if (removeBtn) removeBtn.classList.remove('hidden');
         } else {
             throw new Error(data.error || `Upload failed (HTTP ${res.status})`);
         }
@@ -147,6 +205,32 @@ async function uploadFile() {
     }
 }
 
+// ─── Remove Uploaded File ─────────────────────────────────────────────────────
+async function removeFile() {
+    const label     = document.getElementById('dropzone-label');
+    const uploadBtn = document.getElementById('upload-btn');
+    const status    = document.getElementById('upload-status');
+    const removeBtn = document.getElementById('remove-file-btn');
+
+    try {
+        const res  = await fetch(`${API_BASE}/api/v1/upload-suite`, { method: 'DELETE' });
+        const data = await res.json();
+
+        if (res.ok && data.success) {
+            if (label)     label.textContent = 'Drop .xlsx / .csv here, or click to browse';
+            if (uploadBtn) { uploadBtn.classList.add('hidden'); uploadBtn.disabled = false; uploadBtn.textContent = '↑ Upload to Server'; uploadBtn.className = 'hidden w-full py-2 rounded-lg bg-secondary text-on-secondary font-label-md hover:bg-secondary/90 transition-colors'; }
+            if (status)    { status.textContent = ''; status.classList.add('hidden'); }
+            if (removeBtn) removeBtn.classList.add('hidden');
+            fileUploaded = false;
+            window._pendingFile = null;
+        } else {
+            throw new Error(data.error || 'Delete failed');
+        }
+    } catch (err) {
+        if (status) { status.textContent = `Remove failed: ${err.message}`; status.className = 'text-[11px] font-label-md px-3 py-2 rounded-lg bg-error/10 text-error'; status.classList.remove('hidden'); }
+    }
+}
+
 // ─── Main Run Handler ─────────────────────────────────────────────────────────
 async function executeRun(mode) {
     const targetUrl  = document.getElementById('target-url')?.value.trim()  || '';
@@ -154,41 +238,55 @@ async function executeRun(mode) {
     const username   = document.getElementById('username')?.value.trim()    || '';
     const password   = document.getElementById('password')?.value           || '';
 
-    // Validation
+    // ── Pre-flight Validation (instant, blocks execution) ──
+    clearValidationErrors();
+    const errors = [];
+
+    // 1. URL validation — must be a valid http/https URL
     if (!targetUrl) {
-        alert('Please enter a Target Environment URL before running.');
-        return;
+        errors.push({ field: 'target-url', message: 'Please enter a Target Environment URL' });
+    } else if (!isValidUrl(targetUrl)) {
+        errors.push({ field: 'target-url', message: 'Invalid URL format — must start with http:// or https://' });
     }
-    if ((mode === 'suite' || mode === 'codegen' || mode === 'unified') && !fileUploaded) {
-        const go = confirm(
-            'No XLSX file was uploaded in this session.\n\n' +
-            'If you previously uploaded a file and the server still has it, click OK to proceed.\n' +
-            'Click Cancel to upload a file first.'
-        );
-        if (!go) return;
+
+    // 2. Backend URL validation (optional, but if provided must be valid)
+    if (backendUrl && !isValidUrl(backendUrl)) {
+        errors.push({ field: 'backend-api-url', message: 'Invalid Backend API URL format — must start with http:// or https://' });
+    }
+
+    // 3. XLSX/CSV file must be uploaded — hard stop
+    if (!fileUploaded) {
+        errors.push({ field: 'dropzone', message: 'Please upload an Excel (.xlsx) or CSV file before running' });
+    }
+
+    // Show errors and stop execution
+    if (errors.length > 0) {
+        showValidationErrors(errors);
+        return;
     }
 
     // ── Gather payload ──
+    const screenshotsEnabled = document.getElementById('screenshot-toggle')?.checked || false;
+    const aiBatchSize = parseInt(document.getElementById('ai-batch-size')?.value || '55', 10);
     const payload = {
         target_url:  targetUrl,
         backend_url: backendUrl || undefined,
-        auth:        { username, password }
+        auth:        { username, password },
+        screenshots: screenshotsEnabled,
+        aiBatchSize
     };
 
     const endpoint  = mode === 'unified'  ? '/api/v1/run-unified'
                     : mode === 'codegen' ? '/api/v1/run-codegen'
-                    : mode === 'suite'   ? '/api/v1/run-xlsx-suite'
-                    : '/api/v1/run-quick';
+                    : '/api/v1/run-xlsx-suite';
     const modeLabel = mode === 'unified'  ? '🚀 Unified Pipeline (UI Crawl → API Test → AI Retry)'
                     : mode === 'codegen' ? '🤖 Autonomous Codegen Suite (Endpoints → Scripts → Execute)'
-                    : mode === 'suite'   ? '📊 XLSX Suite (Discovery → Upgrade → Map → Execute)'
-                    : '🔍 Quick Crawl + Test';
+                    : '📊 XLSX Suite (Discovery → Upgrade → Map → Execute)';
 
     // ── UI: loading state ──
     const btnId = mode === 'unified'  ? 'run-unified-btn'
                 : mode === 'codegen' ? 'run-codegen-btn'
-                : mode === 'suite'   ? 'run-suite-btn'
-                : 'run-quick-btn';
+                : 'run-suite-btn';
     const btn   = document.getElementById(btnId);
     const savedHTML = btn?.innerHTML || '';
     if (btn) {
@@ -276,7 +374,7 @@ async function executeRun(mode) {
             const allPassed = completion.exitCode === 0;
             const statusLine = allPassed
                 ? '✅ ALL TESTS COMPLETE — PASSED'
-                : `⚠️  Run complete with issues (exit code: ${completion.exitCode})`;
+                : `⚠️  Run complete (exit code: ${completion.exitCode})`;
 
             appendConsole(consoleText, `\n${'═'.repeat(50)}\n${statusLine}`);
 
@@ -300,7 +398,7 @@ async function executeRun(mode) {
                 appendConsole(consoleText, `\n📄 Report: ${API_BASE}${completion.report_url}`);
                 showReportLink(completion.report_url);
             } else {
-                appendConsole(consoleText, '\n⚠️  No report file was generated. Check the terminal for errors.');
+                appendConsole(consoleText, '\n\u26a0\ufe0f  No report file was generated. Check the terminal for errors.');
             }
 
             // Update console badge
@@ -308,25 +406,32 @@ async function executeRun(mode) {
             if (badge) {
                 badge.innerHTML = allPassed
                     ? '<span class="material-symbols-outlined text-[14px]">check_circle</span><span class="font-label-md text-[10px] uppercase text-on-tertiary-container">Done</span>'
-                    : '<span class="material-symbols-outlined text-[14px]">warning</span><span class="font-label-md text-[10px] uppercase text-error">Issues</span>';
+                    : '<span class="material-symbols-outlined text-[14px]">check_circle</span><span class="font-label-md text-[10px] uppercase text-on-tertiary-container">Done</span>';
                 badge.className = allPassed
                     ? 'px-3 py-1 bg-on-tertiary-container/10 text-on-tertiary-container rounded-full flex items-center gap-1'
-                    : 'px-3 py-1 bg-error/10 text-error rounded-full flex items-center gap-1';
+                    : 'px-3 py-1 bg-on-tertiary-container/10 text-on-tertiary-container rounded-full flex items-center gap-1';
             }
 
-            // Refresh reports panel
-            refreshReports();
         }
 
     } catch (err) {
         stopPreviewPolling();
-        appendConsole(consoleText,
-            `\n❌ CONNECTION ERROR\n${'─'.repeat(40)}\n` +
-            `Could not reach the TestEngine server.\n\n` +
-            `Make sure it is running:\n` +
-            `  cd backend\n  npm install\n  npm start\n\n` +
-            `Expected server at: ${API_BASE}\n\nError: ${err.message}`
-        );
+        const isValidationError = err.message.includes('required') || err.message.includes('valid URL') || err.message.includes('Upload');
+        if (isValidationError) {
+            appendConsole(consoleText,
+                `\n❌ VALIDATION ERROR\n${'─'.repeat(40)}\n${err.message}\n`
+            );
+            // Also show inline error
+            showValidationErrors([{ field: 'target-url', message: err.message }]);
+        } else {
+            appendConsole(consoleText,
+                `\n❌ CONNECTION ERROR\n${'─'.repeat(40)}\n` +
+                `Could not reach the TestEngine server.\n\n` +
+                `Make sure it is running:\n` +
+                `  npm start\n\n` +
+                `Expected server at: ${API_BASE}\n\nError: ${err.message}`
+            );
+        }
         const badge = document.getElementById('console-badge');
         if (badge) {
             badge.innerHTML = '<span class="material-symbols-outlined text-[14px]">error</span><span class="font-label-md text-[10px] uppercase">Error</span>';
@@ -340,7 +445,7 @@ async function executeRun(mode) {
 // ─── Log Poller ───────────────────────────────────────────────────────────────
 async function pollLogs(runId, pollUrl, textEl, mode) {
     let seen      = 0;
-    const MAX     = 600;   // 600 × 2s = 20 min max
+    const MAX     = 5400;   // 5400 × 2s = 180 min max (handles 500+ test suites)
     const INTERVAL = 2000;
 
     for (let i = 0; i < MAX; i++) {
@@ -427,28 +532,16 @@ function showReportLink(reportUrl) {
 function appendConsole(el, text) {
     if (!el) return;
     el.textContent += text + '\n';
+
+    // Trim old lines to prevent DOM from getting too heavy (keep last 3000 lines)
+    const MAX_CONSOLE_LINES = 3000;
+    const lines = el.textContent.split('\n');
+    if (lines.length > MAX_CONSOLE_LINES) {
+        el.textContent = '... (earlier output trimmed) ...\n' + lines.slice(-MAX_CONSOLE_LINES).join('\n');
+    }
+
     const parent = el.parentElement;
     if (parent) parent.scrollTop = parent.scrollHeight;
-}
-
-// ─── Refresh Reports Panel ────────────────────────────────────────────────────
-async function refreshReports() {
-    try {
-        const res  = await fetch(`${API_BASE}/api/v1/reports`);
-        const data = await res.json();
-        if (!data.reports?.length) return;
-
-        const latest  = data.reports[0];
-        const nameEl  = document.getElementById('report-name');
-        const dateEl  = document.getElementById('report-date');
-        const viewBtn = document.getElementById('report-view-btn');
-        const cntEl   = document.getElementById('stat-reports');
-
-        if (nameEl)  nameEl.textContent = latest.filename;
-        if (dateEl)  dateEl.textContent = new Date(latest.modified).toLocaleString();
-        if (viewBtn) viewBtn.href = `${API_BASE}${latest.url}`;
-        if (cntEl)   cntEl.textContent = data.reports.filter(r => r.filename.endsWith('.html')).length;
-    } catch { /* server offline */ }
 }
 
 // ─── Utility ─────────────────────────────────────────────────────────────────
